@@ -1,0 +1,101 @@
+# review-with-html
+
+[English](README.md) · **中文文档**
+
+把 AI 生成的方案、规格文档、Markdown 文稿或双页 HTML 草稿，一键变成**单文件、可离线批注的双页 HTML 评审台**——支持划词评论、删除线、图表/截图右上角「批注这张图」、元素样式点选修改，批完一键复制结构化意见粘回给 AI 改稿。
+
+开箱兼容 **Claude Code**、**Codex**、**Antigravity**、**Kimi Code**、**Cursor** 等支持 Agent Skills（`SKILL.md`）的客户端。
+
+- **零第三方依赖**：只用系统自带 Python 3 标准库，不装 Node 依赖、不装 Playwright、不上传任何内容到云端。
+- **单文件完全离线**：原稿里引用的本地图片（`.png` / `.jpg` / `.webp` / `.gif` / `.svg`）会自动以 Base64 内嵌进单个 HTML 文件，发给同事或换电脑双击直接看。
+- **界面中英实时切换**：默认按文稿语言自动选择界面语言（支持 `--lang auto|zh|en`），顶部按钮可随时在 **中文 / EN** 间实时切换，连导出给 Agent 的汇总模板也会同步切换。
+- **内置浅色 / 深色模式**：顶部一键切换，批注自动保存在浏览器本地存储中。
+
+## 真实界面截图
+
+### 文档页（中文界面）
+![中文界面文档页](docs/screenshots/review-zh-light.png)
+
+### 预览页（流程图与「批注这张图」）
+![中文界面预览页与流程图批注](docs/screenshots/review-zh-visual.png)
+
+## 一行命令安装
+
+直接安装为全局 Agent Skill：
+
+```sh
+npx skills add anewme7/review-with-html
+```
+
+如果没有装 Node.js，也可以直接克隆仓库后拷贝 Skill 目录：
+
+```sh
+git clone https://github.com/anewme7/review-with-html.git
+cp -R review-with-html/skills/review-with-html ~/.agents/skills/review-with-html
+```
+
+装完后，直接对你的 AI 助手说人话就行：
+
+> 「先别改代码，把这份方案做成可以逐段批注的 HTML 给我过稿。」
+
+## 10 秒本地试跑
+
+```sh
+python3 skills/review-with-html/scripts/render.py \
+  examples/sample-proposal.zh-CN.md \
+  --project demo \
+  --title "周报 CSV 导出改造方案"
+```
+
+终端会返回生成好的 `output_path` 和 `open_cmd`。打开后在正文划词即可批注或划删除线，切到顶部「预览页」可对着流程图点「批注这张图」，全部标完点右下角**「一键复制给 Agent」**粘回对话框即可。
+
+## 双页 Markdown 写法
+
+在普通 Markdown 中间插一行 `<!-- view:visual -->`，脚本会自动拆成左「文档页」和右「预览页」：
+
+```markdown
+# 完整方案原文
+（这里放完整的方案细节，对应左侧「文档页」。）
+
+<!-- view:visual -->
+
+# 方案速览
+![导出流程示意图](export-flow.svg)
+
+| 待定项 | 方案 A（推荐） | 方案 B |
+|---|---|---|
+| 导出列范围 | 只导可见列 | 导出全部字段 |
+```
+
+同时也支持直接渲染双页 `.html` 原稿（包含 `<article data-view="document">` 与 `<article data-view="visual">` 及内联 `<svg>`），以及纯文本 `.txt`。
+
+## 自定义目录与可选远程 / 尾网预览
+
+默认输出目录为 `~/review-with-html/<项目名>/`（不污染你的代码仓库）。常用配置命令：
+
+```sh
+# 查看当前输出目录与预览配置
+python3 skills/review-with-html/scripts/render.py --show-config --project my-app
+
+# 更换总输出目录
+python3 skills/review-with-html/scripts/render.py --set-output-dir ~/Documents/reviews
+
+# 可选：配合 Tailscale Serve 等私有反代开启跨设备 HTTPS 预览
+python3 skills/review-with-html/scripts/render.py \
+  --set-preview-url https://your-host.ts.net/reviews \
+  --set-preview-port 50289
+
+# 关闭远程预览 / 恢复全部默认配置
+python3 skills/review-with-html/scripts/render.py --clear-preview
+python3 skills/review-with-html/scripts/render.py --reset-config
+```
+
+## 运行测试
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+## 开源协议
+
+[MIT](LICENSE)

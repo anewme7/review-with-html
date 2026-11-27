@@ -1,0 +1,50 @@
+---
+name: review-with-html
+description: Turn proposals, specs, Markdown, or long drafts into a single-file offline dual-view HTML review page with inline text comments, strikethroughs, diagram/image annotations, element style inspection, and one-click structured feedback export for AI agents (with live EN/中文 switching). Use when the user asks to review a draft, annotate a plan before editing, compare prose side-by-side with a visual summary/diagram, or says "给我过稿" / "先别改，出个方案我审一下" / "做一版能直接标意见的" / "review with html". Do not trigger for quick Q&A, debugging, status updates, or plain visual dashboards.
+---
+
+# review-with-html (Dual-View Offline Review Page)
+
+Generate a self-contained, zero-dependency HTML workbench for reviewing plans, specs, and long documents:
+- **Document view**: Preserves the complete original text/proposal.
+- **Visual view**: Shows a synchronized summary, comparison tables, static inline SVG diagrams, or embedded local images.
+- **Interactive feedback**: Text selection comments, strikethrough deletions, per-figure **Annotate figure / 批注这张图** buttons (for both `<svg>` diagrams and `<img>` screenshots), element style inspection, light/dark theme, live **EN / 中文** UI switching, and **one-click Copy for Agent**.
+
+Works across Claude Code, Codex, Antigravity, Kimi Code, Cursor, and any agent that reads `SKILL.md`.
+
+## Strict 3-Step Workflow (Consistent Across All Agents)
+
+> **Hard rules**: When generating a review page, **do NOT read `assets/workbench.html`**, **do NOT launch Playwright / Puppeteer / headless browsers**, and **do NOT scan unrelated repositories**. `render.py` already handles Markdown/HTML conversion, base64 image embedding, structural self-checks, and optional preview server management.
+
+### Step 1: Check Configuration (Output Directory & Optional Remote Preview)
+Run `python3 "<skill-dir>/scripts/render.py" --show-config --project "<project-name>"` (where `<skill-dir>` is the parent directory of this `SKILL.md`):
+- **Already configured (`configured: true`)**: Reuse the returned `project_dir` and preview settings without asking again.
+- **Not configured (`configured: false`)**: Generate into the default directory `~/review-with-html/<project-name>/` first, and briefly mention in your reply that the user can customize the folder (`--set-output-dir`) or enable a remote/tailnet preview URL (`--set-preview-url` / `--set-preview-port`).
+
+### Step 2: Write the Source Draft in `project_dir` (Never Pollute the Project Repo)
+- **Default (Markdown `.md`)**: Write a clean `.md` file in `project_dir`. Put the full original document first, add a standalone separator line `<!-- view:visual -->`, and put the concise visual summary / decision table / local images after it. Local images (`![caption](path)` or `<img src="...">`) are automatically base64-embedded into the single HTML file with an **Annotate figure** button.
+- **When custom vector diagrams are needed (`.html`)**: Write a paired HTML draft containing one `<article data-view="document">` and one `<article data-view="visual">`. Use `<h2>` headings for the table of contents and static inline `<svg>` for diagrams.
+
+### Step 3: Render, Self-Check, and Deliver
+Run:
+
+```sh
+python3 "<skill-dir>/scripts/render.py" "<source-path>" --project "<project-name>" --title "<title>"
+```
+
+Optional flags: `--lang auto|en|zh` (defaults to `auto`, detecting language from the document; users can also switch live inside the HTML page).
+
+`render.py` outputs a JSON summary with `self_check: "OK"`, `output_path`, `open_cmd`, and optional `preview_url`. Deliver cleanly:
+1. **If `preview_url` is present** (remote/tailnet preview enabled): Present the HTTPS `preview_url` as the primary clickable link, and show `output_path` as plain inline code alongside `open_cmd`.
+2. **If offline-only**: Provide the local `output_path` and `open_cmd`.
+3. Briefly summarize what is in the Document view vs. Visual view, and remind the user to click **Copy for Agent / 一键复制给 Agent** when done. When feedback comes back, revise the draft by source view, section, and quote, then re-run Step 3.
+
+## Help & Configuration Reference
+
+When the user asks how to configure output paths, toggle remote preview, or runs `review-with-html help`, execute `python3 "<skill-dir>/scripts/render.py" help` and summarize the available commands concisely.
+
+## Trigger Boundaries
+
+- **Trigger**: Long proposals, architecture specs, copy/articles that need line-by-line review and annotation before implementation; or explicit requests like "review with html", "make an annotatable draft", "给我过稿", "出个方案我审一下".
+- **Do not trigger**: Short Q&A, bug root-cause hunting, progress updates, simple 2–3 line choices, or non-review visualization pages.
+- **Session-sticky mode**: If the user asks to attach a review page to every revision in the current session, follow that for the current session only; do not modify `AGENTS.md` or global rules.

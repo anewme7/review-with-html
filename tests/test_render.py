@@ -1,0 +1,144 @@
+"""Unit tests for skills/review-with-html/scripts/render.py."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SKILL_DIR = REPO_ROOT / "skills" / "review-with-html"
+RENDER_PY = SKILL_DIR / "scripts" / "render.py"
+EXAMPLES_DIR = REPO_ROOT / "examples"
+
+
+class ReviewWithHtmlTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir()
+        self.env = dict(os.environ, HOME=str(self.home))
+
+    def run_render(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(RENDER_PY), *args],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+
+    def test_help_prints_bilingual_usage(self) -> None:
+        res = self.run_render("help")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("--set-output-dir", res.stdout)
+        self.assertIn("--lang", res.stdout)
+        self.assertIn("~/review-with-html", res.stdout)
+
+    def test_english_example_auto_detects_en_and_embeds_svg(self) -> None:
+        src = EXAMPLES_DIR / "sample-proposal.md"
+        res = self.run_render(str(src), "--project", "demo-en", "--title", "Weekly Report CSV Export")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        info = json.loads(res.stdout)
+        self.assertEqual(info["self_check"], "OK")
+        self.assertTrue(info["dual_view"])
+        self.assertEqual(info["lang"], "en")
+        self.assertEqual(info["img_count"], 1)
+        out = Path(info["output_path"])
+        self.assertTrue(out.is_file())
+        self.assertTrue(out.name.endswith("-review.html"))
+        self.assertIn("review-with-html/demo-en", str(out))
+        html_text = out.read_text(encoding="utf-8")
+        self.assertIn('<html lang="en"', html_text)
+        self.assertIn("data:image/svg+xml;base64,", html_text)
+        self.assertIn("lang-toggle", html_text)
+
+    def test_chinese_example_auto_detects_zh_and_allows_lang_override(self) -> None:
+        src = EXAMPLES_DIR / "sample-proposal.zh-CN.md"
+        res = self.run_render(str(src), "--project", "demo-zh")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        info = json.loads(res.stdout)
+        self.assertEqual(info["lang"], "zh")
+        self.assertTrue(Path(info["output_path"]).name.endswith("-评审.html"))
+        self.assertIn('<html lang="zh-CN"', Path(info["output_path"]).read_text(encoding="utf-8"))
+
+        # Explicit --lang en override on Chinese doc
+        out_en = self.home / "override.html"
+        res_en = self.run_render(str(src), "-o", str(out_en), "--lang", "en")
+        self.assertEqual(res_en.returncode, 0, res_en.stdout + res_en.stderr)
+        info_en = json.loads(res_en.stdout)
+        self.assertEqual(info_en["lang"], "en")
+        self.assertIn('<html lang="en"', out_en.read_text(encoding="utf-8"))
+
+    def test_paired_html_inline_svg_and_png_embedding(self) -> None:
+        png_bytes = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+            b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        (self.home / "pixel.png").write_bytes(png_bytes)
+        src = self.home / "paired.html"
+        src.write_text(
+            '<article data-view="document"><h1>Plan</h1><h2>Details</h2><p>Body text.</p></article>\n'
+            '<article data-view="visual"><h1>Visual</h1><h2>Diagram</h2>'
+            '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'
+            '<img src="pixel.png" alt="Screenshot"></article>\n',
+            encoding="utf-8",
+        )
+        out = self.home / "paired-out.html"
+        res = self.run_render(str(src), "-o", str(out))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        info = json.loads(res.stdout)
+        self.assertTrue(info["dual_view"])
+        self.assertEqual(info["svg_count"], 1)
+        self.assertEqual(info["img_count"], 1)
+        self.assertIn("data:image/png;base64,", out.read_text(encoding="utf-8"))
+
+    def test_config_lifecycle_and_safety_guards(self) -> None:
+        custom_dir = self.home / "custom-reviews"
+        res = self.run_render("--set-output-dir", str(custom_dir), "--project", "alpha")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        cfg = json.loads(res.stdout)
+        self.assertTrue(cfg["configured"])
+        self.assertEqual(Path(cfg["output_dir"]), custom_dir.resolve())
+
+        # Refuse overwriting unrelated HTML file
+        unrelated = self.home / "not-ours.html"
+        unrelated.write_text("<html><body>keep me</body></html>", encoding="utf-8")
+        src = EXAMPLES_DIR / "sample-proposal.md"
+        bad = self.run_render(str(src), "-o", str(unrelated))
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("keep me", unrelated.read_text(encoding="utf-8"))
+
+        # Refuse rendering a generated review page as input
+        good_out = self.home / "ok.html"
+        self.assertEqual(self.run_render(str(src), "-o", str(good_out)).returncode, 0)
+        re_input = self.run_render(str(good_out), "-o", str(self.home / "again.html"))
+        self.assertNotEqual(re_input.returncode, 0)
+
+        # Reset config restores default
+        reset = self.run_render("--reset-config")
+        self.assertEqual(reset.returncode, 0, reset.stderr)
+        self.assertFalse(json.loads(reset.stdout)["configured"])
+
+    def test_no_private_hostnames_or_usernames_in_public_repo(self) -> None:
+        forbidden = ("henghappy", "kk233", "tailf0187d.ts.net", "AgentWork")
+        for path in (
+            SKILL_DIR / "SKILL.md",
+            SKILL_DIR / "agents" / "openai.yaml",
+            RENDER_PY,
+            SKILL_DIR / "assets" / "workbench.html",
+            EXAMPLES_DIR / "sample-proposal.md",
+            EXAMPLES_DIR / "sample-proposal.zh-CN.md",
+        ):
+            text = path.read_text(encoding="utf-8")
+            for token in forbidden:
+                self.assertNotIn(token, text, f"Found private token {token!r} in {path}")
+
+
+if __name__ == "__main__":
+    unittest.main()

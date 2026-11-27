@@ -1,0 +1,101 @@
+# review-with-html
+
+**English** · [中文文档](README.zh-CN.md)
+
+Turn AI-generated proposals, technical specs, Markdown drafts, or paired HTML documents into a **single-file, offline, dual-view HTML review workbench**—annotate line by line, mark deletions, comment on diagrams/screenshots, tweak element styles, and copy structured feedback back to your coding agent in one click.
+
+Works out of the box with **Claude Code**, **Codex**, **Antigravity**, **Kimi Code**, **Cursor**, and any agent that supports Agent Skills (`SKILL.md`).
+
+- **Zero dependencies**: Uses only Python 3 standard library. No Node packages, no Playwright, no cloud uploads.
+- **100% offline**: Local images (`.png`, `.jpg`, `.webp`, `.gif`, `.svg`) are automatically base64-embedded into the single HTML file.
+- **Live EN / 中文 toggle**: Auto-detects document language (`--lang auto|en|zh`) and lets you switch the entire UI—including exported agent prompts—live in the top bar.
+- **Light & dark themes**: Built-in light/dark palette switch with persistent browser storage.
+
+## Screenshots
+
+### Document View (English UI)
+![Document view in English UI](docs/screenshots/review-en-light.png)
+
+### Visual View with Embedded Diagram & "Annotate figure"
+![Visual view with flowchart and Annotate figure button](docs/screenshots/review-en-visual.png)
+
+## Quick Install (1 Command)
+
+Install as a global Agent Skill:
+
+```sh
+npx skills add anewme7/review-with-html
+```
+
+Or install manually without Node.js:
+
+```sh
+git clone https://github.com/anewme7/review-with-html.git
+cp -R review-with-html/skills/review-with-html ~/.agents/skills/review-with-html
+```
+
+Once installed, simply ask your AI coding agent:
+
+> "Turn this proposal into an annotatable review HTML before editing any code."
+
+## Try It Locally in 10 Seconds
+
+```sh
+python3 skills/review-with-html/scripts/render.py \
+  examples/sample-proposal.md \
+  --project demo \
+  --title "Weekly Report CSV Export Proposal"
+```
+
+Open the generated HTML file printed in `output_path` (or run the printed `open_cmd`), select any text to add a comment or strikethrough, switch to **Visual** to annotate the diagram, then click **Copy for Agent** and paste the structured summary back into your agent chat.
+
+## How Dual-View Markdown Works
+
+Write normal Markdown and insert a single separator line `<!-- view:visual -->`:
+
+```markdown
+# Full Proposal
+(Complete text goes in the Document view.)
+
+<!-- view:visual -->
+
+# Visual Summary
+![Architecture Diagram](architecture.svg)
+
+| Option | Pros | Trade-offs |
+|---|---|---|
+| A (Recommended) | Simple | ... |
+```
+
+You can also pass paired `.html` drafts (`<article data-view="document">` + `<article data-view="visual">`) with inline `<svg>` diagrams, or plain `.txt` files.
+
+## Configuration & Optional Remote Preview
+
+By default, review pages are written to `~/review-with-html/<project>/` so your project repositories stay clean.
+
+```sh
+# View current configuration
+python3 skills/review-with-html/scripts/render.py --show-config --project my-app
+
+# Change output root directory
+python3 skills/review-with-html/scripts/render.py --set-output-dir ~/Documents/reviews
+
+# Optional: serve reviews over a private reverse proxy (e.g. Tailscale Serve)
+python3 skills/review-with-html/scripts/render.py \
+  --set-preview-url https://your-host.ts.net/reviews \
+  --set-preview-port 50289
+
+# Disable remote preview / reset all settings
+python3 skills/review-with-html/scripts/render.py --clear-preview
+python3 skills/review-with-html/scripts/render.py --reset-config
+```
+
+## Development & Tests
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+## License
+
+[MIT](LICENSE)

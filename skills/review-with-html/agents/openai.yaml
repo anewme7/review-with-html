@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review with HTML"
+  short_description: "Turn Markdown/HTML plans into single-file offline dual-view HTML review pages with EN/中文 toggle"
+  default_prompt: "Use $review-with-html to turn this proposal into an annotatable dual-view HTML review page."
+policy:
+  allow_implicit_invocation: true

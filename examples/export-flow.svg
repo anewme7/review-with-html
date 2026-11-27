@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 210" role="img" aria-label="CSV Export Flow">
+  <rect x="8" y="8" width="744" height="194" rx="12" fill="#f8f6f2" stroke="#d9e2ec" stroke-width="1.5"/>
+  <rect x="34" y="64" width="150" height="76" rx="10" fill="#eaf2fa" stroke="#0f4c81" stroke-width="1.5"/>
+  <text x="109" y="96" text-anchor="middle" font-size="14" font-weight="600" fill="#0f4c81">1. Filter Table</text>
+  <text x="109" y="118" text-anchor="middle" font-size="12" fill="#525d70">Visible columns only</text>
+
+  <path d="M188 102 L236 102" stroke="#0f4c81" stroke-width="2" fill="none"/>
+  <path d="M232 96 L242 102 L232 108 Z" fill="#0f4c81"/>
+
+  <rect x="246" y="64" width="166" height="76" rx="10" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5"/>
+  <text x="329" y="96" text-anchor="middle" font-size="14" font-weight="600" fill="#0f766e">2. Stream Export</text>
+  <text x="329" y="118" text-anchor="middle" font-size="12" fill="#525d70">UTF-8 BOM + escaping</text>
+
+  <path d="M416 102 L464 102" stroke="#0f766e" stroke-width="2" fill="none"/>
+  <path d="M460 96 L470 102 L460 108 Z" fill="#0f766e"/>
+
+  <rect x="474" y="64" width="246" height="76" rx="10" fill="#ecfdf3" stroke="#166534" stroke-width="1.5"/>
+  <text x="597" y="96" text-anchor="middle" font-size="14" font-weight="600" fill="#166534">3. Browser Download</text>
+  <text x="597" y="118" text-anchor="middle" font-size="12" fill="#525d70">Zero server temp files · Audit logged</text>
+</svg>
