@@ -546,9 +546,9 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       labels: { color: '文字颜色', 'background-color': '背景颜色', fill: '填充颜色', stroke: '线条颜色', opacity: '不透明度', 'font-family': '字体', 'font-size': '字号', 'font-weight': '字重' },
       fonts: [['system-ui', '系统字体'], ['sans-serif', '无衬线'], ['serif', '衬线'], ['monospace', '等宽']],
       summaryIntro: title => title ? '请按以下批注修改《' + title + '》，并逐条回复处理结果。' : '请按以下批注逐条修改方案，并逐条回复处理结果。',
-      sLocation: '位置：', sTextLoc: '文字定位：', sHtmlLoc: 'HTML 定位：', sRegion: '框选位置：',
+      sLocation: '位置：', sRegion: '框选位置：',
       sViewport: vp => '（页面坐标，视口 ' + vp + '）', sQuote: '引用原文：', sShotPath: '截图本机绝对路径：',
-      sExcerptEl: '摘览元素：', sSourceEl: '源码元素：', sStyle: '样式：', sOpinion: '意见：',
+      sElement: '元素：', sStyle: '样式：', sOpinion: '意见：',
     },
     en: {
       brand: 'Review', titleSuffix: ' · Review Workbench', docTab: 'Document', visualTab: 'Visual',
@@ -585,9 +585,9 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       labels: { color: 'Color', 'background-color': 'Background', fill: 'Fill', stroke: 'Stroke', opacity: 'Opacity', 'font-family': 'Font', 'font-size': 'Font size', 'font-weight': 'Weight' },
       fonts: [['system-ui', 'System UI'], ['sans-serif', 'Sans-serif'], ['serif', 'Serif'], ['monospace', 'Monospace']],
       summaryIntro: title => title ? 'Please revise "' + title + '" based on the annotations below and reply to each item.' : 'Please revise this draft based on the annotations below and reply to each item.',
-      sLocation: 'Section: ', sTextLoc: 'Text locator: ', sHtmlLoc: 'HTML locator: ', sRegion: 'Region: ',
+      sLocation: 'Section: ', sRegion: 'Region: ',
       sViewport: vp => ' (viewport ' + vp + ')', sQuote: 'Quote: ', sShotPath: 'Screenshot path: ',
-      sExcerptEl: 'Excerpt element: ', sSourceEl: 'Source element: ', sStyle: 'Style: ', sOpinion: 'Note: ',
+      sElement: 'Element: ', sStyle: 'Style: ', sOpinion: 'Note: ',
     }
   };
   function detectInitialLang() {
@@ -1675,13 +1675,12 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
     if (!notes.length) return '';
     const d = i18n();
     return [d.summaryIntro(config.title), ...notes.map((n, i) => {
-      const lines = [(i+1) + '. [' + typeLabel(n.type) + '] [' + viewTitle(n.view) + ']', d.sLocation + n.location];
-      if (n.sources?.length) lines.push((config.plainText ? d.sTextLoc : d.sHtmlLoc) + (config.fileName || 'index.html') + '\n' + n.sources.join('\n'));
+      const lines = [(i+1) + '. ' + d.sLocation + n.location];
       if (n.area) lines.push(d.sRegion + n.area + (n.viewport ? d.sViewport(n.viewport) : ''));
       if (n.quote) lines.push(d.sQuote + n.quote);
       if (n.path) lines.push(d.sShotPath + n.path);
       if (n.kind === 'element') {
-        if (!config.plainText) lines.push((n.view === config.excerptView ? d.sExcerptEl : d.sSourceEl) + n.tagSource);
+        if (n.elementTag) lines.push(d.sElement + '<' + n.elementTag + '>');
         for (const change of styleLines(n)) lines.push(d.sStyle + change);
       }
       const opinionText = n.type === '删除' && n.opinion === '删除所选原文。' ? d.defaultStrikeOpinion : n.opinion;

@@ -125,6 +125,14 @@ class ReviewWithHtmlTest(unittest.TestCase):
         self.assertEqual(reset.returncode, 0, reset.stderr)
         self.assertFalse(json.loads(reset.stdout)["configured"])
 
+    def test_agent_summary_excludes_internal_locators(self) -> None:
+        workbench = (SKILL_DIR / "assets" / "workbench.html").read_text(encoding="utf-8")
+        summary = workbench.split("function summaryText() {", 1)[1].split("\n  function action(", 1)[0]
+        for token in ("n.sources", "n.tagSource", "typeLabel", "viewTitle", "sTextLoc", "sHtmlLoc", "sExcerptEl", "sSourceEl"):
+            self.assertNotIn(token, summary)
+        for token in ("d.sLocation", "d.sRegion", "d.sQuote", "d.sShotPath", "d.sElement", "d.sStyle", "d.sOpinion"):
+            self.assertIn(token, summary)
+
     def test_no_private_hostnames_or_usernames_in_public_repo(self) -> None:
         forbidden = ("henghappy", "kk233", "tailf0187d.ts.net", "AgentWork")
         for path in (
