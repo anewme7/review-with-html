@@ -125,6 +125,52 @@ class ReviewWithHtmlTest(unittest.TestCase):
         self.assertEqual(reset.returncode, 0, reset.stderr)
         self.assertFalse(json.loads(reset.stdout)["configured"])
 
+    def payload(self, path: Path) -> dict:
+        raw = path.read_text(encoding="utf-8")
+        data = raw.split('<script type="application/json" id="embedded-review">', 1)[1].split('</script>', 1)[0]
+        return json.loads(data)
+
+    def test_rerender_assigns_new_render_id_and_marks_delivered_notes(self) -> None:
+        src = self.home / "draft.md"
+        src.write_text("# Draft\n\nBody\n", encoding="utf-8")
+        out = self.home / "review.html"
+        first = self.run_render(str(src), "-o", str(out))
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        first_info = json.loads(first.stdout)
+        first_id = first_info["render_id"]
+        second = self.run_render(str(src), "-o", str(out))
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        second_info = json.loads(second.stdout)
+        self.assertEqual(second_info["output_path"], first_info["output_path"])
+        self.assertNotEqual(second_info["render_id"], first_id)
+        workbench = (SKILL_DIR / "assets" / "workbench.html").read_text(encoding="utf-8")
+        for token in ("markNotesDelivered", "deliveredRenderId", "config.renderId"):
+            self.assertIn(token, workbench)
+
+    def test_project_reuses_active_output_and_new_review_opts_out(self) -> None:
+        first_src = self.home / "first.md"
+        second_src = self.home / "renamed-revision.md"
+        third_src = self.home / "different-document.md"
+        first_src.write_text("# First\n", encoding="utf-8")
+        second_src.write_text("# Second revision\n", encoding="utf-8")
+        third_src.write_text("# Different document\n", encoding="utf-8")
+        first = self.run_render(str(first_src), "--project", "alpha")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        first_path = Path(json.loads(first.stdout)["output_path"])
+        second = self.run_render(str(second_src), "--project", "alpha")
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        second_path = Path(json.loads(second.stdout)["output_path"])
+        self.assertEqual(second_path, first_path)
+        self.assertIn("Second revision", self.payload(second_path)["text"])
+        shown = self.run_render("--show-config", "--project", "alpha")
+        self.assertEqual(json.loads(shown.stdout)["active_output_path"], str(second_path.resolve()))
+        new = self.run_render(str(third_src), "--project", "alpha", "--new")
+        self.assertEqual(new.returncode, 0, new.stdout + new.stderr)
+        new_path = Path(json.loads(new.stdout)["output_path"])
+        self.assertNotEqual(new_path, first_path)
+        self.assertTrue(first_path.is_file())
+        self.assertTrue(new_path.is_file())
+
     def test_agent_summary_excludes_internal_locators(self) -> None:
         workbench = (SKILL_DIR / "assets" / "workbench.html").read_text(encoding="utf-8")
         summary = workbench.split("function summaryText() {", 1)[1].split("\n  function action(", 1)[0]

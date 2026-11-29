@@ -19,6 +19,8 @@ Works across Claude Code, Codex, Antigravity, Kimi Code, Cursor, and any agent t
 ### Step 1: Check Configuration (Output Directory & Optional Remote Preview)
 Run `python3 "<skill-dir>/scripts/render.py" --show-config --project "<project-name>"` (where `<skill-dir>` is the parent directory of this `SKILL.md`):
 - **Already configured (`configured: true`)**: Reuse the returned `project_dir` and preview settings without asking again.
+- **Revision of the active review**: If `active_source_path` and `active_output_path` are present, edit that source draft in place and reuse the same project. Never create `v2`, timestamped, or renamed revision drafts/HTML files.
+- **New document or explicitly separate review**: Use a new source draft and pass `--new` in Step 3. Otherwise the active HTML is updated in place.
 - **Not configured (`configured: false`)**: Generate into the default directory `~/review-with-html/<project-name>/` first, and briefly mention in your reply that the user can customize the folder (`--set-output-dir`) or enable a remote/tailnet preview URL (`--set-preview-url` / `--set-preview-port`).
 
 ### Step 2: Write the Source Draft in `project_dir` (Never Pollute the Project Repo)
@@ -32,12 +34,12 @@ Run:
 python3 "<skill-dir>/scripts/render.py" "<source-path>" --project "<project-name>" --title "<title>"
 ```
 
-Optional flags: `--lang auto|en|zh` (defaults to `auto`, detecting language from the document; users can also switch live inside the HTML page).
+Optional flags: `--lang auto|en|zh` (defaults to `auto`, detecting language from the document; users can also switch live inside the HTML page). Use `--new` only for a different document or an explicitly separate review; otherwise the project's active HTML is overwritten in place.
 
 `render.py` outputs a JSON summary with `self_check: "OK"`, `output_path`, `open_cmd`, and optional `preview_url`. Deliver cleanly:
 1. **If `preview_url` is present** (remote/tailnet preview enabled): Present the HTTPS `preview_url` as the primary clickable link, and show `output_path` as plain inline code alongside `open_cmd`.
 2. **If offline-only**: Provide the local `output_path` and `open_cmd`.
-3. Briefly summarize what is in the Document view vs. Visual view, and remind the user to click **Copy for Agent / 一键复制给 Agent** when done. When feedback comes back, revise the draft by source view, section, and quote, then re-run Step 3.
+3. Briefly summarize what is in the Document view vs. Visual view, and remind the user to click **Copy for Agent / 一键复制给 Agent** when done. When feedback comes back, revise the existing source draft by source view, section, and quote, then re-run Step 3 with the same project and without `--new`. The next render removes annotations already copied for the previous render; a normal page refresh keeps them.
 
 ## Help & Configuration Reference
 

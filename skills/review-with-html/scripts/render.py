@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from urllib.parse import quote, unquote
 from urllib.request import urlopen
 
@@ -26,6 +27,7 @@ SIGNATURE = '<meta name="generator" content="review-with-html/1">'
 CONFIG_DIR = Path.home() / ".config/review-with-html"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 SERVER_STATE_FILE = CONFIG_DIR / "server.json"
+ACTIVE_REVIEW_FILE = ".active-review.json"
 DEFAULT_OUTPUT_DIR = Path.home() / "review-with-html"
 VISUAL_SPLIT_RE = re.compile(r"^\s*<!--\s*view\s*:\s*visual\s*-->\s*$", re.IGNORECASE | re.MULTILINE)
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -67,6 +69,7 @@ Notes / 说明:
   - Default output root / 默认目录: ~/review-with-html/<project>/
   - Config file / 配置文件: ~/.config/review-with-html/config.json
   - Insert a line `<!-- view:visual -->` in Markdown to split Document + Visual views.
+  - Reusing --project updates its active HTML; pass --new only for a separate review.
   - UI language defaults to auto-detection and can be toggled live (EN / 中文) in the top bar."""
     )
 
@@ -121,6 +124,25 @@ def get_output_root(cfg: dict) -> Path:
 
 def resolve_target_dir(cfg: dict, project: str | None) -> Path:
     return get_output_root(cfg) / sanitize_segment(project, "general")
+
+
+def active_review_file(cfg: dict, project: str | None) -> Path | None:
+    return resolve_target_dir(cfg, project) / ACTIVE_REVIEW_FILE if project else None
+
+
+def load_active_review(cfg: dict, project: str | None) -> dict:
+    path = active_review_file(cfg, project)
+    return load_json_file(path) if path else {}
+
+
+def unused_target(target: Path) -> Path:
+    if not target.exists():
+        return target
+    for index in range(2, 1000):
+        candidate = target.with_name(f"{target.stem}-{index}{target.suffix}")
+        if not candidate.exists():
+            return candidate
+    raise ValueError("Could not allocate a new review output filename.")
 
 
 def embed_local_image(raw_src: str, base_dir: Path | None) -> tuple[str, str] | None:
@@ -391,6 +413,8 @@ def verify_output(target: Path) -> dict:
     text = payload.get("text", "")
     if not payload.get("title") or not text.strip():
         raise ValueError("Self-check failed: empty title or content.")
+    if not payload.get("renderId"):
+        raise ValueError("Self-check failed: missing render identifier.")
     has_doc = 'data-view="document"' in text
     has_vis = 'data-view="visual"' in text
     if has_doc != has_vis:
@@ -398,6 +422,7 @@ def verify_output(target: Path) -> dict:
     return {
         "dual_view": has_doc and has_vis,
         "lang": payload.get("lang", "en"),
+        "render_id": payload["renderId"],
         "svg_count": text.count("<svg"),
         "img_count": text.count("<img"),
         "bytes": target.stat().st_size,
@@ -541,6 +566,7 @@ def render(source: Path, target: Path, title: str | None, lang: str = "auto") ->
     digest = hashlib.sha256((source.name + "\0" + raw_text).encode()).hexdigest()
     payload = {
         "key": "embedded-" + digest,
+        "renderId": "render-" + uuid.uuid4().hex,
         "title": resolved_title,
         "fileName": source.name,
         "text": rendered_text,
@@ -571,6 +597,7 @@ def main() -> None:
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("-o", "--output", type=Path)
     parser.add_argument("--project")
+    parser.add_argument("--new", action="store_true", help="Start a separate review instead of updating the active project review")
     parser.add_argument("--title")
     parser.add_argument("--lang", choices=("auto", "en", "zh"), default="auto")
     parser.add_argument("--show-config", action="store_true")
@@ -624,10 +651,13 @@ def main() -> None:
 
     if config_mutated or args.show_config:
         target_dir = resolve_target_dir(cfg, args.project)
+        active = load_active_review(cfg, args.project)
         print(json.dumps({
             "configured": bool(cfg.get("output_dir") or cfg.get("preview_base_url")),
             "output_dir": str(get_output_root(cfg)),
             "project_dir": str(target_dir),
+            "active_source_path": active.get("source_path"),
+            "active_output_path": active.get("output_path"),
             "preview_base_url": cfg.get("preview_base_url"),
             "preview_port": cfg.get("preview_port"),
             "config_file": str(CONFIG_FILE),
@@ -640,6 +670,9 @@ def main() -> None:
         return
 
     target = args.output
+    active = load_active_review(cfg, args.project)
+    if target is None and active.get("output_path") and not args.new:
+        target = Path(active["output_path"])
     if target is None:
         out_dir = resolve_target_dir(cfg, args.project)
         raw_preview = ""
@@ -650,13 +683,21 @@ def main() -> None:
         inferred_lang = args.lang if args.lang in ("zh", "en") else detect_lang(args.title or args.source.stem, raw_preview)
         suffix_tag = "-评审.html" if inferred_lang == "zh" else "-review.html"
         target = out_dir / f"{args.source.stem}{suffix_tag}"
+        if args.new:
+            target = unused_target(target)
 
     try:
         check = render(args.source, target, args.title, lang=args.lang)
+        resolved = target.resolve()
+        state_path = active_review_file(cfg, args.project)
+        if state_path:
+            save_json_file(state_path, {
+                "source_path": str(args.source.resolve()),
+                "output_path": str(resolved),
+            })
     except (ValueError, OSError) as exc:
         parser.exit(1, "Render failed: " + str(exc) + "\n")
 
-    resolved = target.resolve()
     result = {
         "self_check": "OK",
         **check,

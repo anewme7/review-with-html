@@ -1,0 +1,6 @@
+{
+  "source_dir": ".",
+  "verify": [
+    "python3 -m unittest discover -s tests -v"
+  ]
+}

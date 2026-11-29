@@ -1113,7 +1113,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
   const outlineTargets = new Set();
   const d0 = window.reviewI18n.dict;
   window.reviewDocument = {title:doc.title, titles:{manuscript:d0.docTab,preview:d0.visualTab}, storagePrefix:prefix,
-    fileName:localDocs.has(id) ? (doc.fileName || doc.title) : 'documents.js ('+doc.title+')', sourcePaths:paths, outlineTargets, excerptView:!doc.paired && !doc.preview ? 'preview' : null, plainText:!!doc.plain, localOnly:true};
+    fileName:localDocs.has(id) ? (doc.fileName || doc.title) : 'documents.js ('+doc.title+')', sourcePaths:paths, outlineTargets, excerptView:!doc.paired && !doc.preview ? 'preview' : null, plainText:!!doc.plain, localOnly:true, renderId:doc.renderId || ''};
   document.title=doc.title+d0.titleSuffix;
   const outlines = new Map();
   for (const view of [article,preview]) {
@@ -1311,13 +1311,17 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
   // 本地存储按条写入；图片独立保存，避免大图挤掉文字批注。
   function readNotes() {
     try {
-      const restored = new Map();
+      const restored = new Map(), expired = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key || !key.startsWith(prefix)) continue;
         try {
           const item = JSON.parse(localStorage.getItem(key));
           if (!item || !views[item.view] || typeof item.id !== 'string' || typeof item.opinion !== 'string') continue;
+          if (config.renderId && item.deliveredRenderId && item.deliveredRenderId !== config.renderId) {
+            expired.push([key, item]);
+            continue;
+          }
           // 旧版把百分比写进引文；读取时拆开，保留历史图片及原有意见。
           if (item.kind === 'region' && !item.area && typeof item.quote === 'string') {
             const old = item.quote.match(/^(.+?（横向 [^）]+）)(?: · ([\s\S]*))?$/);
@@ -1325,6 +1329,10 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
           }
           restored.set(item.id, item);
         } catch { /* 其余完整记录仍可使用 */ }
+      }
+      for (const [key, item] of expired) {
+        localStorage.removeItem(key);
+        void forgetImage(item);
       }
       const ordered = [...restored.values()].sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
       return groupRepeatedStrikes(ordered);
@@ -1747,6 +1755,19 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
     pendingRemoval = [];
   });
   $('clear').onclick = () => confirmRemoval([...notes], true);
+  function markNotesDelivered() {
+    if (!config.renderId) return;
+    for (const note of notes) {
+      for (const id of [note.id, ...(note.duplicateIds || [])]) {
+        try {
+          const key = prefix + id, record = JSON.parse(localStorage.getItem(key));
+          if (!record) continue;
+          record.deliveredRenderId = config.renderId;
+          localStorage.setItem(key, JSON.stringify(record));
+        } catch { /* 无法标记时保留批注，不在下次渲染时清除 */ }
+      }
+    }
+  }
   $('copy').onclick = async () => {
     const d = i18n();
     const value = summaryText();
@@ -1755,6 +1776,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       $('summary').focus(); $('summary').select();
       if (!document.execCommand('copy')) { toast(d.toastCopyFallback); return; }
     }
+    markNotesDelivered();
     $('copy').textContent = d.copied; toast(d.toastCopied);
     setTimeout(() => { $('copy').textContent = i18n().copyBtn; }, 1700);
   };
@@ -1772,6 +1794,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       }
       if (after) {
         const { duplicateIds, ...record } = after;
+        delete record.deliveredRenderId;
         writes.set(record.id, JSON.stringify(record));
       } else writes.set(before.id, null);
     }
