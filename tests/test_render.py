@@ -106,18 +106,35 @@ class ReviewWithHtmlTest(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        started = self.run_render("--set-output-dir", str(self.home / "reviews"), "--set-preview-port", str(port))
+        output_root = self.home / "reviews"
+        project_dir = output_root / "alpha"
+        project_dir.mkdir(parents=True)
+        source = project_dir / "draft.md"
+        source.write_text("# Draft\n\nPreview body\n", encoding="utf-8")
+        started = self.run_render("--set-output-dir", str(output_root), "--set-preview-port", str(port))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         self.addCleanup(self.run_render, "--stop-preview")
-        for _ in range(30):
-            try:
-                with urlopen(f"http://127.0.0.1:{port}/", timeout=0.3) as response:
-                    self.assertEqual(response.status, 200)
-                break
-            except OSError:
-                time.sleep(0.1)
+        rendered = self.run_render(str(source), "--project", "alpha")
+        self.assertEqual(rendered.returncode, 0, rendered.stdout + rendered.stderr)
+        info = json.loads(rendered.stdout)
+        self.assertTrue(info["local_reachable"])
+        with urlopen(info["local_url"], timeout=1) as response:
+            self.assertEqual(response.status, 200)
+            self.assertIn("Preview body", response.read().decode("utf-8"))
+        blocked_paths = ["", "alpha/draft.md", "alpha/.active-review.json"]
+        outside = self.run_render(str(source), "-o", str(self.home / "outside.html"))
+        self.assertEqual(outside.returncode, 0, outside.stdout + outside.stderr)
+        try:
+            (project_dir / "linked.html").symlink_to(self.home / "outside.html")
+        except OSError:
+            pass
         else:
-            self.fail("Preview server did not start")
+            blocked_paths.append("alpha/linked.html")
+        for path in blocked_paths:
+            with self.subTest(path=path):
+                with self.assertRaises(Exception) as blocked:
+                    urlopen(f"http://127.0.0.1:{port}/{path}", timeout=1)
+                self.assertEqual(blocked.exception.code, 404)
         shown = self.run_render("--show-config", "--project", "alpha")
         status = json.loads(shown.stdout)
         self.assertTrue(status["preview_running"])
@@ -130,6 +147,53 @@ class ReviewWithHtmlTest(unittest.TestCase):
             self.assertNotEqual(sock.connect_ex(("127.0.0.1", port)), 0)
         shown_after = self.run_render("--show-config", "--project", "alpha")
         self.assertFalse(json.loads(shown_after.stdout)["preview_running"])
+
+    def test_stop_preview_leaves_unverified_process_alone(self) -> None:
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(lambda: child.poll() is None and (child.kill(), child.wait()))
+        state_dir = self.home / ".config" / "review-with-html"
+        state_dir.mkdir(parents=True)
+        (state_dir / "server.json").write_text(json.dumps({
+            "pid": child.pid,
+            "port": 65534,
+            "root": str(self.home),
+            "process": "a different process",
+        }), encoding="utf-8")
+        stopped = self.run_render("--stop-preview")
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+        time.sleep(0.1)
+        self.assertIsNone(child.poll(), "An unrelated process must never receive the preview stop signal")
+        self.assertTrue(json.loads(stopped.stdout)["unverified_process_left_running"])
+
+    def test_stop_preview_supports_legacy_server_state(self) -> None:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        child = subprocess.Popen(
+            [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", str(self.home)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        self.addCleanup(lambda: child.poll() is None and (child.kill(), child.wait()))
+        is_port_open = False
+        for _ in range(30):
+            with socket.socket() as probe:
+                is_port_open = probe.connect_ex(("127.0.0.1", port)) == 0
+            if is_port_open:
+                break
+            time.sleep(0.1)
+        self.assertTrue(is_port_open)
+        state_dir = self.home / ".config" / "review-with-html"
+        state_dir.mkdir(parents=True)
+        (state_dir / "server.json").write_text(json.dumps({
+            "pid": child.pid, "port": port, "root": str(self.home),
+        }), encoding="utf-8")
+        stopped = self.run_render("--stop-preview")
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+        self.assertFalse(json.loads(stopped.stdout)["unverified_process_left_running"])
+        child.wait(timeout=3)
+        self.assertIsNotNone(child.poll())
 
     def test_config_lifecycle_and_safety_guards(self) -> None:
         custom_dir = self.home / "custom-reviews"
@@ -179,6 +243,28 @@ class ReviewWithHtmlTest(unittest.TestCase):
         workbench = (SKILL_DIR / "assets" / "workbench.html").read_text(encoding="utf-8")
         for token in ("markNotesDelivered", "deliveredRenderId", "config.renderId"):
             self.assertIn(token, workbench)
+
+    def test_review_identity_survives_content_changes(self) -> None:
+        src = self.home / "draft.md"
+        src.write_text("# Draft\n\nFirst version\n", encoding="utf-8")
+        first = self.run_render(str(src), "--project", "alpha")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        first_info = json.loads(first.stdout)
+        first_payload = self.payload(Path(first_info["output_path"]))
+
+        src.write_text("# Draft\n\nRevised version\n", encoding="utf-8")
+        second = self.run_render(str(src), "--project", "alpha")
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        second_info = json.loads(second.stdout)
+        second_payload = self.payload(Path(second_info["output_path"]))
+        self.assertEqual(second_info["output_path"], first_info["output_path"])
+        self.assertEqual(second_payload["key"], first_payload["key"])
+        self.assertNotEqual(second_payload["renderId"], first_payload["renderId"])
+
+        separate = self.run_render(str(src), "--project", "alpha", "--new")
+        self.assertEqual(separate.returncode, 0, separate.stdout + separate.stderr)
+        separate_payload = self.payload(Path(json.loads(separate.stdout)["output_path"]))
+        self.assertNotEqual(separate_payload["key"], first_payload["key"])
 
     def test_project_reuses_active_output_and_new_review_opts_out(self) -> None:
         first_src = self.home / "first.md"

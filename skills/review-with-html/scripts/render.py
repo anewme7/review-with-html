@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import html
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -75,7 +75,7 @@ Notes / 说明:
   - Config file / 配置文件: ~/.config/review-with-html/config.json
   - Insert a line `<!-- view:visual -->` in Markdown to split Document + Visual views.
   - Reusing --project updates its active HTML; pass --new only for a separate review.
-  - Preview is off by default. A configured port serves the output root on 127.0.0.1 until --stop-preview or --clear-preview.
+  - Preview is off by default. A configured port serves only generated review HTML on 127.0.0.1 until --stop-preview or --clear-preview.
   - UI language defaults to auto-detection and can be toggled live (EN / 中文) in the top bar."""
     )
 
@@ -438,9 +438,59 @@ def verify_output(target: Path) -> dict:
 def is_pid_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-        return True
     except OSError:
         return False
+    if os.name != "nt":
+        try:
+            result = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True, timeout=3,
+                env=dict(os.environ, LC_ALL="C"),
+            )
+            state = result.stdout.strip()
+            if result.returncode != 0 or not state or state.startswith("Z"):
+                return False
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return True
+
+
+def process_fingerprint(pid: int) -> str | None:
+    if os.name == "nt":
+        command = [
+            "powershell", "-NoProfile", "-NonInteractive", "-Command",
+            f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}'; "
+            "if ($p) { $p.CreationDate.ToUniversalTime().ToString('o') }",
+        ]
+    else:
+        command = ["ps", "-p", str(pid), "-o", "lstart=", "-o", "command="]
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=3,
+            env=None if os.name == "nt" else dict(os.environ, LC_ALL="C"),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    fingerprint = " ".join(result.stdout.split())
+    return fingerprint if result.returncode == 0 and fingerprint else None
+
+
+def tracked_process_matches(state: dict) -> bool:
+    pid = state.get("pid")
+    if not isinstance(pid, int) or pid <= 1 or not is_pid_alive(pid):
+        return False
+    current = process_fingerprint(pid)
+    if not current:
+        return False
+    expected = state.get("process")
+    if expected is not None:
+        return isinstance(expected, str) and current == expected
+    root = state.get("root")
+    port = state.get("port")
+    return bool(
+        isinstance(root, str) and isinstance(port, int)
+        and "http.server" in current and "--bind" in current and "127.0.0.1" in current
+        and "--directory" in current and root in current and str(port) in current
+    )
 
 
 def is_local_port_open(port: int) -> bool:
@@ -451,11 +501,13 @@ def is_local_port_open(port: int) -> bool:
         return False
 
 
-def stop_tracked_server() -> None:
+def stop_tracked_server() -> int | None:
     state = load_json_file(SERVER_STATE_FILE)
     pid = state.get("pid")
     port = state.get("port")
     if isinstance(pid, int) and pid > 1 and is_pid_alive(pid):
+        if not tracked_process_matches(state):
+            return pid
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
@@ -464,11 +516,57 @@ def stop_tracked_server() -> None:
             if not is_pid_alive(pid) and (not isinstance(port, int) or not is_local_port_open(port)):
                 break
             time.sleep(0.1)
+        if is_pid_alive(pid):
+            return pid
     if SERVER_STATE_FILE.exists():
         try:
             SERVER_STATE_FILE.unlink()
         except OSError:
             pass
+    return None
+
+
+class PreviewRequestHandler(SimpleHTTPRequestHandler):
+    def allowed_file(self) -> bool:
+        try:
+            root = Path(self.directory).resolve()
+            candidate = Path(self.translate_path(self.path))
+            relative = candidate.relative_to(root)
+            current = root
+            for part in relative.parts:
+                current /= part
+                if current.is_symlink():
+                    return False
+            resolved = candidate.resolve()
+            resolved.relative_to(root)
+            if not resolved.is_file() or resolved.suffix.lower() not in (".html", ".htm"):
+                return False
+            with resolved.open("rb") as stream:
+                return SIGNATURE.encode() in stream.read(1024)
+        except (OSError, ValueError):
+            return False
+
+    def send_head(self):
+        if not self.allowed_file():
+            self.send_error(404)
+            return None
+        return super().send_head()
+
+    def list_directory(self, path):
+        self.send_error(404)
+        return None
+
+
+def serve_preview(root: Path, port: int) -> None:
+    resolved_root = root.resolve()
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", port),
+        lambda *args, **kwargs: PreviewRequestHandler(*args, directory=str(resolved_root), **kwargs),
+    )
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
 
 
 def ensure_local_preview_server(root: Path, port: int) -> bool:
@@ -481,6 +579,7 @@ def ensure_local_preview_server(root: Path, port: int) -> bool:
     if (
         isinstance(tracked_pid, int)
         and is_pid_alive(tracked_pid)
+        and tracked_process_matches(state)
         and tracked_port == port
         and tracked_root == resolved_root
         and is_local_port_open(port)
@@ -488,14 +587,18 @@ def ensure_local_preview_server(root: Path, port: int) -> bool:
         return True
 
     if isinstance(tracked_pid, int) and is_pid_alive(tracked_pid):
-        stop_tracked_server()
+        if stop_tracked_server() is not None:
+            return False
 
     if is_local_port_open(port):
-        return True
+        return False
 
     root.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
-        [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", resolved_root],
+        [
+            sys.executable, str(Path(__file__).resolve()), "--serve-preview",
+            "--preview-root", resolved_root, "--set-preview-port", str(port),
+        ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -503,9 +606,23 @@ def ensure_local_preview_server(root: Path, port: int) -> bool:
     )
     for _ in range(15):
         if is_local_port_open(port):
-            save_json_file(SERVER_STATE_FILE, {"pid": proc.pid, "port": port, "root": resolved_root})
+            fingerprint = process_fingerprint(proc.pid)
+            if not fingerprint:
+                break
+            save_json_file(SERVER_STATE_FILE, {
+                "pid": proc.pid, "port": port, "root": resolved_root, "process": fingerprint,
+            })
             return True
+        if proc.poll() is not None:
+            break
         time.sleep(0.1)
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
     return False
 
 
@@ -522,7 +639,7 @@ def preview_running(cfg: dict) -> bool:
     pid = state.get("pid")
     port = cfg.get("preview_port")
     return bool(
-        isinstance(pid, int) and pid > 1 and is_pid_alive(pid)
+        isinstance(pid, int) and pid > 1 and is_pid_alive(pid) and tracked_process_matches(state)
         and isinstance(port, int) and port > 0 and state.get("port") == port
         and state.get("root") == str(get_output_root(cfg))
         and is_local_port_open(port)
@@ -555,7 +672,23 @@ def build_preview_info(cfg: dict, target: Path) -> dict:
     return info
 
 
-def render(source: Path, target: Path, title: str | None, lang: str = "auto") -> dict:
+def existing_review_key(target: Path) -> str | None:
+    if not target.is_file() or target.is_symlink():
+        return None
+    try:
+        raw = target.read_text(encoding="utf-8")
+        if SIGNATURE not in raw[:1024]:
+            return None
+        match = re.search(r'<script type="application/json" id="embedded-review">(.*?)</script>', raw, re.S)
+        if not match:
+            return None
+        key = json.loads(match.group(1)).get("key")
+        return key if isinstance(key, str) and key else None
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def render(source: Path, target: Path, title: str | None, lang: str = "auto", new_review: bool = False) -> dict:
     suffix = source.suffix.lower()
     if suffix not in (".md", ".markdown", ".txt", ".html", ".htm"):
         raise ValueError("Supported source formats: UTF-8 .md, .markdown, .html, .htm, and .txt.")
@@ -582,9 +715,9 @@ def render(source: Path, target: Path, title: str | None, lang: str = "auto") ->
     resolved_title = title or source.stem
     resolved_lang = lang if lang in ("zh", "en") else detect_lang(resolved_title, raw_text)
 
-    digest = hashlib.sha256((source.name + "\0" + raw_text).encode()).hexdigest()
+    review_key = None if new_review else existing_review_key(target)
     payload = {
-        "key": "embedded-" + digest,
+        "key": review_key or "embedded-" + uuid.uuid4().hex,
         "renderId": "render-" + uuid.uuid4().hex,
         "title": resolved_title,
         "fileName": source.name,
@@ -626,6 +759,8 @@ def main() -> None:
     parser.add_argument("--stop-preview", action="store_true")
     parser.add_argument("--clear-preview", action="store_true")
     parser.add_argument("--reset-config", action="store_true")
+    parser.add_argument("--serve-preview", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--preview-root", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("-h", "--help", action="store_true")
     args = parser.parse_args()
 
@@ -633,21 +768,34 @@ def main() -> None:
         print_help()
         return
 
+    if args.serve_preview:
+        if args.preview_root is None or not args.set_preview_port or args.set_preview_port <= 0:
+            parser.exit(1, "Preview server requires a root directory and a valid port.\n")
+        try:
+            serve_preview(args.preview_root, args.set_preview_port)
+        except OSError as exc:
+            parser.exit(1, "Preview server failed: " + str(exc) + "\n")
+        return
+
     cfg = load_config()
     config_mutated = False
     rebind_needed = False
 
     if args.stop_preview:
-        stop_tracked_server()
+        unverified_pid = stop_tracked_server()
         print(json.dumps({
             "preview_running": preview_running(cfg),
             "preview_port": cfg.get("preview_port"),
+            "unverified_process_left_running": unverified_pid is not None,
+            "unverified_pid": unverified_pid,
             "config_file": str(CONFIG_FILE),
         }, ensure_ascii=False))
         return
 
     if args.reset_config:
-        stop_tracked_server()
+        unverified_pid = stop_tracked_server()
+        if unverified_pid is not None:
+            parser.exit(1, f"Preview process {unverified_pid} was left running because its identity could not be verified.\n")
         cfg = {}
         save_config(cfg)
         print(json.dumps({"configured": False, "output_dir": str(DEFAULT_OUTPUT_DIR), "preview_base_url": None, "preview_port": None, "config_file": str(CONFIG_FILE)}, ensure_ascii=False))
@@ -668,7 +816,9 @@ def main() -> None:
         cfg["preview_port"] = args.set_preview_port
         config_mutated = True
     if args.clear_preview:
-        stop_tracked_server()
+        unverified_pid = stop_tracked_server()
+        if unverified_pid is not None:
+            parser.exit(1, f"Preview process {unverified_pid} was left running because its identity could not be verified.\n")
         cfg.pop("preview_base_url", None)
         cfg.pop("preview_port", None)
         config_mutated = True
@@ -718,7 +868,7 @@ def main() -> None:
             target = unused_target(target)
 
     try:
-        check = render(args.source, target, args.title, lang=args.lang)
+        check = render(args.source, target, args.title, lang=args.lang, new_review=args.new)
         resolved = target.resolve()
         state_path = active_review_file(cfg, args.project)
         if state_path:

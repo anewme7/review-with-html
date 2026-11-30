@@ -22,7 +22,7 @@ Run `python3 "<skill-dir>/scripts/render.py" --show-config --project "<project-n
 - **Revision of the active review**: If `active_source_path` and `active_output_path` are present, edit that source draft in place and reuse the same project. Never create `v2`, timestamped, or renamed revision drafts/HTML files.
 - **New document or explicitly separate review**: Use a new source draft and pass `--new` in Step 3. Otherwise the active HTML is updated in place.
 - **Not configured (`configured: false`)**: Generate into the default directory `~/review-with-html/<project-name>/` first, and briefly mention in your reply that the user can customize the folder (`--set-output-dir`) or enable a remote/tailnet preview URL (`--set-preview-url` / `--set-preview-port`).
-- **Preview lifecycle**: No server starts by default. Configuring a preview port starts a persistent server bound only to `127.0.0.1`; Tailscale Serve separately controls tailnet access. Use `--stop-preview` to stop it while keeping settings, or `--clear-preview` to stop and disable it. `--show-config` reports `preview_running` and `preview_bind`.
+- **Preview lifecycle**: No server starts by default. Configuring a preview port starts a persistent server bound only to `127.0.0.1`; it serves only generated review HTML, never source drafts, state files, or directory listings. Tailscale Serve separately controls tailnet access. Use `--stop-preview` to stop it while keeping settings, or `--clear-preview` to stop and disable it. `--show-config` reports `preview_running` and `preview_bind`.
 
 ### Step 2: Write the Source Draft in `project_dir` (Never Pollute the Project Repo)
 - **Default (Markdown `.md`)**: Write a clean `.md` file in `project_dir`. Put the full original document first, add a standalone separator line `<!-- view:visual -->`, and put the concise visual summary / decision table / local images after it. Local images (`![caption](path)` or `<img src="...">`) are automatically base64-embedded into the single HTML file with an **Annotate figure** button.
@@ -40,7 +40,7 @@ Optional flags: `--lang auto|en|zh` (defaults to `auto`, detecting language from
 `render.py` outputs a JSON summary with `self_check: "OK"`, `output_path`, `open_cmd`, and optional `preview_url`. Deliver cleanly:
 1. **If `preview_url` is present** (remote/tailnet preview enabled): Present the HTTPS `preview_url` as the primary clickable link, and show `output_path` as plain inline code alongside `open_cmd`.
 2. **If offline-only**: Provide the local `output_path` and `open_cmd`.
-3. Briefly summarize what is in the Document view vs. Visual view, and remind the user to click **Copy for Agent / 一键复制给 Agent** when done. When feedback comes back, revise the existing source draft by source view, section, and quote, then re-run Step 3 with the same project and without `--new`. The next render removes annotations already copied for the previous render; a normal page refresh keeps them.
+3. Briefly summarize what is in the Document view vs. Visual view, and remind the user to click **Copy for Agent / 一键复制给 Agent** when done. When feedback comes back, revise the existing source draft by source view, section, and quote, then re-run Step 3 with the same project and without `--new`. The next render removes annotations already copied for the previous render while keeping annotations that were not copied; a normal page refresh keeps them.
 
 ## Help & Configuration Reference
 
