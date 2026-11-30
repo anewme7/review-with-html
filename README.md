@@ -73,7 +73,7 @@ You can also pass paired `.html` drafts (`<article data-view="document">` + `<ar
 
 ## Configuration & Optional Remote Preview
 
-By default, review pages are written to `~/review-with-html/<project>/` so your project repositories stay clean.
+By default, review pages are written to `~/review-with-html/<project>/` so your project repositories stay clean. No background server starts automatically. When a preview port is configured, the persistent server binds only to `127.0.0.1`; a private reverse proxy such as Tailscale Serve separately controls tailnet access.
 
 ```sh
 # View current configuration
@@ -87,8 +87,16 @@ python3 skills/review-with-html/scripts/render.py \
   --set-preview-url https://your-host.ts.net/reviews \
   --set-preview-port 50289
 
-# Disable remote preview / reset all settings
+# Check whether the persistent preview server is running
+python3 skills/review-with-html/scripts/render.py --show-config
+
+# Stop the server but keep the preview settings
+python3 skills/review-with-html/scripts/render.py --stop-preview
+
+# Stop the server and disable preview
 python3 skills/review-with-html/scripts/render.py --clear-preview
+
+# Reset all settings
 python3 skills/review-with-html/scripts/render.py --reset-config
 ```
 

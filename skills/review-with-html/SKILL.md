@@ -14,7 +14,7 @@ Works across Claude Code, Codex, Antigravity, Kimi Code, Cursor, and any agent t
 
 ## Strict 3-Step Workflow (Consistent Across All Agents)
 
-> **Hard rules**: When generating a review page, **do NOT read `assets/workbench.html`**, **do NOT launch Playwright / Puppeteer / headless browsers**, and **do NOT scan unrelated repositories**. `render.py` already handles Markdown/HTML conversion, base64 image embedding, structural self-checks, and optional preview server management.
+> **Hard rules**: When generating a review page, always use `render.py` for Markdown/HTML conversion, base64 image embedding, structural self-checks, and optional preview management. **Do NOT launch Playwright / Puppeteer / headless browsers**, and **do NOT scan unrelated repositories**. Read `assets/workbench.html` only when developing or auditing the skill itself; do not manually copy it into generated reviews.
 
 ### Step 1: Check Configuration (Output Directory & Optional Remote Preview)
 Run `python3 "<skill-dir>/scripts/render.py" --show-config --project "<project-name>"` (where `<skill-dir>` is the parent directory of this `SKILL.md`):
@@ -22,6 +22,7 @@ Run `python3 "<skill-dir>/scripts/render.py" --show-config --project "<project-n
 - **Revision of the active review**: If `active_source_path` and `active_output_path` are present, edit that source draft in place and reuse the same project. Never create `v2`, timestamped, or renamed revision drafts/HTML files.
 - **New document or explicitly separate review**: Use a new source draft and pass `--new` in Step 3. Otherwise the active HTML is updated in place.
 - **Not configured (`configured: false`)**: Generate into the default directory `~/review-with-html/<project-name>/` first, and briefly mention in your reply that the user can customize the folder (`--set-output-dir`) or enable a remote/tailnet preview URL (`--set-preview-url` / `--set-preview-port`).
+- **Preview lifecycle**: No server starts by default. Configuring a preview port starts a persistent server bound only to `127.0.0.1`; Tailscale Serve separately controls tailnet access. Use `--stop-preview` to stop it while keeping settings, or `--clear-preview` to stop and disable it. `--show-config` reports `preview_running` and `preview_bind`.
 
 ### Step 2: Write the Source Draft in `project_dir` (Never Pollute the Project Repo)
 - **Default (Markdown `.md`)**: Write a clean `.md` file in `project_dir`. Put the full original document first, add a standalone separator line `<!-- view:visual -->`, and put the concise visual summary / decision table / local images after it. Local images (`![caption](path)` or `<img src="...">`) are automatically base64-embedded into the single HTML file with an **Annotate figure** button.

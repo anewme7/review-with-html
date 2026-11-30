@@ -73,7 +73,7 @@ python3 skills/review-with-html/scripts/render.py \
 
 ## 自定义目录与可选远程 / 尾网预览
 
-默认输出目录为 `~/review-with-html/<项目名>/`（不污染你的代码仓库）。常用配置命令：
+默认输出目录为 `~/review-with-html/<项目名>/`（不污染你的代码仓库），不会自动启动后台服务。配置预览端口后，持续运行的服务只绑定 `127.0.0.1`；是否允许尾网设备访问由 Tailscale Serve 等私有反代单独控制。常用配置命令：
 
 ```sh
 # 查看当前输出目录与预览配置
@@ -87,8 +87,16 @@ python3 skills/review-with-html/scripts/render.py \
   --set-preview-url https://your-host.ts.net/reviews \
   --set-preview-port 50289
 
-# 关闭远程预览 / 恢复全部默认配置
+# 查看后台预览服务是否正在运行
+python3 skills/review-with-html/scripts/render.py --show-config
+
+# 停止后台服务，但保留预览设置
+python3 skills/review-with-html/scripts/render.py --stop-preview
+
+# 停止后台服务并禁用预览
 python3 skills/review-with-html/scripts/render.py --clear-preview
+
+# 恢复全部默认配置
 python3 skills/review-with-html/scripts/render.py --reset-config
 ```
 

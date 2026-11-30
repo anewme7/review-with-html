@@ -58,11 +58,16 @@ Usage / 常用命令:
   3. Set custom output directory / 更换评审页总输出目录:
      render.py --set-output-dir <path>
 
-  4. Enable or disable optional remote/tailnet preview / 开关远程或尾网预览:
+  4. Enable optional remote/tailnet preview / 开启远程或尾网预览:
      render.py --set-preview-url <https-prefix> --set-preview-port <local-port>
+
+  5. Stop the persistent preview server but keep its settings / 停止后台预览但保留设置:
+     render.py --stop-preview
+
+  6. Stop and disable preview / 停止并禁用预览:
      render.py --clear-preview
 
-  5. Reset all settings to defaults / 恢复默认配置:
+  7. Reset all settings to defaults / 恢复默认配置:
      render.py --reset-config
 
 Notes / 说明:
@@ -70,6 +75,7 @@ Notes / 说明:
   - Config file / 配置文件: ~/.config/review-with-html/config.json
   - Insert a line `<!-- view:visual -->` in Markdown to split Document + Visual views.
   - Reusing --project updates its active HTML; pass --new only for a separate review.
+  - Preview is off by default. A configured port serves the output root on 127.0.0.1 until --stop-preview or --clear-preview.
   - UI language defaults to auto-detection and can be toggled live (EN / 中文) in the top bar."""
     )
 
@@ -511,6 +517,18 @@ def probe_http_ok(url: str) -> bool:
         return False
 
 
+def preview_running(cfg: dict) -> bool:
+    state = load_json_file(SERVER_STATE_FILE)
+    pid = state.get("pid")
+    port = cfg.get("preview_port")
+    return bool(
+        isinstance(pid, int) and pid > 1 and is_pid_alive(pid)
+        and isinstance(port, int) and port > 0 and state.get("port") == port
+        and state.get("root") == str(get_output_root(cfg))
+        and is_local_port_open(port)
+    )
+
+
 def build_preview_info(cfg: dict, target: Path) -> dict:
     base_url = (cfg.get("preview_base_url") or "").strip().rstrip("/")
     port = cfg.get("preview_port")
@@ -522,7 +540,7 @@ def build_preview_info(cfg: dict, target: Path) -> dict:
     except ValueError:
         return {}
     rel_encoded = "/".join(quote(part) for part in rel.parts)
-    info: dict = {}
+    info: dict = {"preview_bind": "127.0.0.1" if isinstance(port, int) and port > 0 else None}
     local_ok = False
     if isinstance(port, int) and port > 0:
         if ensure_local_preview_server(root, port):
@@ -533,6 +551,7 @@ def build_preview_info(cfg: dict, target: Path) -> dict:
     if base_url:
         info["preview_url"] = f"{base_url}/{rel_encoded}"
         info["preview_reachable"] = local_ok if (isinstance(port, int) and port > 0) else None
+    info["preview_running"] = preview_running(cfg)
     return info
 
 
@@ -604,6 +623,7 @@ def main() -> None:
     parser.add_argument("--set-output-dir", type=Path)
     parser.add_argument("--set-preview-url")
     parser.add_argument("--set-preview-port", type=int)
+    parser.add_argument("--stop-preview", action="store_true")
     parser.add_argument("--clear-preview", action="store_true")
     parser.add_argument("--reset-config", action="store_true")
     parser.add_argument("-h", "--help", action="store_true")
@@ -616,6 +636,15 @@ def main() -> None:
     cfg = load_config()
     config_mutated = False
     rebind_needed = False
+
+    if args.stop_preview:
+        stop_tracked_server()
+        print(json.dumps({
+            "preview_running": preview_running(cfg),
+            "preview_port": cfg.get("preview_port"),
+            "config_file": str(CONFIG_FILE),
+        }, ensure_ascii=False))
+        return
 
     if args.reset_config:
         stop_tracked_server()
@@ -660,6 +689,8 @@ def main() -> None:
             "active_output_path": active.get("output_path"),
             "preview_base_url": cfg.get("preview_base_url"),
             "preview_port": cfg.get("preview_port"),
+            "preview_running": preview_running(cfg),
+            "preview_bind": "127.0.0.1" if isinstance(cfg.get("preview_port"), int) and cfg["preview_port"] > 0 else None,
             "config_file": str(CONFIG_FILE),
         }, ensure_ascii=False))
         if args.source is None:

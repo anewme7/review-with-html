@@ -4,10 +4,13 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from urllib.request import urlopen
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = REPO_ROOT / "skills" / "review-with-html"
@@ -36,6 +39,7 @@ class ReviewWithHtmlTest(unittest.TestCase):
         res = self.run_render("help")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("--set-output-dir", res.stdout)
+        self.assertIn("--stop-preview", res.stdout)
         self.assertIn("--lang", res.stdout)
         self.assertIn("~/review-with-html", res.stdout)
 
@@ -97,6 +101,35 @@ class ReviewWithHtmlTest(unittest.TestCase):
         self.assertEqual(info["svg_count"], 1)
         self.assertEqual(info["img_count"], 1)
         self.assertIn("data:image/png;base64,", out.read_text(encoding="utf-8"))
+
+    def test_preview_server_lifecycle(self) -> None:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        started = self.run_render("--set-output-dir", str(self.home / "reviews"), "--set-preview-port", str(port))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.addCleanup(self.run_render, "--stop-preview")
+        for _ in range(30):
+            try:
+                with urlopen(f"http://127.0.0.1:{port}/", timeout=0.3) as response:
+                    self.assertEqual(response.status, 200)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            self.fail("Preview server did not start")
+        shown = self.run_render("--show-config", "--project", "alpha")
+        status = json.loads(shown.stdout)
+        self.assertTrue(status["preview_running"])
+        self.assertEqual(status["preview_bind"], "127.0.0.1")
+
+        stopped = self.run_render("--stop-preview")
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+        self.assertFalse(json.loads(stopped.stdout)["preview_running"])
+        with socket.socket() as sock:
+            self.assertNotEqual(sock.connect_ex(("127.0.0.1", port)), 0)
+        shown_after = self.run_render("--show-config", "--project", "alpha")
+        self.assertFalse(json.loads(shown_after.stdout)["preview_running"])
 
     def test_config_lifecycle_and_safety_guards(self) -> None:
         custom_dir = self.home / "custom-reviews"
