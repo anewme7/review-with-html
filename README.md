@@ -49,7 +49,7 @@ python3 skills/review-with-html/scripts/render.py \
 
 Open the generated HTML file printed in `output_path` (or run the printed `open_cmd`), select any text to add a comment or strikethrough, switch to **Visual** to annotate the diagram, then click **Copy for Agent** and paste the structured summary back into your agent chat.
 
-For revisions, edit the same source draft and rerun with the same `--project`: the active HTML is updated in place. Annotations copied to the agent are cleared on the next render, not on a normal refresh; annotations that were not copied remain attached to the review. Pass `--new` only when starting a separate review for a different document or at the user's explicit request.
+For revisions, edit the same source draft and rerun with the same `--project`: the active HTML is updated in place. Copying feedback keeps every annotation in the review. After applying feedback, the agent passes the copied review ID and the IDs of the items it finished. On refresh, those items disappear and the rest stay available for the next round. Pass `--new` only when starting a separate review for a different document or at the user's explicit request.
 
 ## How Dual-View Markdown Works
 

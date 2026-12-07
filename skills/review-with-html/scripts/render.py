@@ -30,6 +30,7 @@ SERVER_STATE_FILE = CONFIG_DIR / "server.json"
 ACTIVE_REVIEW_FILE = ".active-review.json"
 DEFAULT_OUTPUT_DIR = Path.home() / "review-with-html"
 VISUAL_SPLIT_RE = re.compile(r"^\s*<!--\s*view\s*:\s*visual\s*-->\s*$", re.IGNORECASE | re.MULTILINE)
+ANNOTATION_ID_RE = re.compile(r"[0-9a-f]{32}")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 IMAGE_MIMES = {
     ".png": "image/png",
@@ -75,6 +76,7 @@ Notes / 说明:
   - Config file / 配置文件: ~/.config/review-with-html/config.json
   - Insert a line `<!-- view:visual -->` in Markdown to split Document + Visual views.
   - Reusing --project updates its active HTML; pass --new only for a separate review.
+  - After applying feedback: --review-id <id> --applied <annotation-id> (repeat --applied for each item).
   - Preview is off by default. A configured port serves only generated review HTML on 127.0.0.1 until --stop-preview or --clear-preview.
   - UI language defaults to auto-detection and can be toggled live (EN / 中文) in the top bar."""
     )
@@ -429,6 +431,7 @@ def verify_output(target: Path) -> dict:
         "dual_view": has_doc and has_vis,
         "lang": payload.get("lang", "en"),
         "render_id": payload["renderId"],
+        "review_id": payload["key"],
         "svg_count": text.count("<svg"),
         "img_count": text.count("<img"),
         "bytes": target.stat().st_size,
@@ -672,23 +675,24 @@ def build_preview_info(cfg: dict, target: Path) -> dict:
     return info
 
 
-def existing_review_key(target: Path) -> str | None:
+def existing_review_payload(target: Path) -> dict:
     if not target.is_file() or target.is_symlink():
-        return None
+        return {}
     try:
         raw = target.read_text(encoding="utf-8")
         if SIGNATURE not in raw[:1024]:
-            return None
+            return {}
         match = re.search(r'<script type="application/json" id="embedded-review">(.*?)</script>', raw, re.S)
-        if not match:
-            return None
-        key = json.loads(match.group(1)).get("key")
-        return key if isinstance(key, str) and key else None
-    except (OSError, ValueError, json.JSONDecodeError):
-        return None
+        payload = json.loads(match.group(1)) if match else None
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
-def render(source: Path, target: Path, title: str | None, lang: str = "auto", new_review: bool = False) -> dict:
+def render(
+    source: Path, target: Path, title: str | None, lang: str = "auto",
+    new_review: bool = False, review_id: str | None = None, applied: tuple[str, ...] = (),
+) -> dict:
     suffix = source.suffix.lower()
     if suffix not in (".md", ".markdown", ".txt", ".html", ".htm"):
         raise ValueError("Supported source formats: UTF-8 .md, .markdown, .html, .htm, and .txt.")
@@ -715,7 +719,18 @@ def render(source: Path, target: Path, title: str | None, lang: str = "auto", ne
     resolved_title = title or source.stem
     resolved_lang = lang if lang in ("zh", "en") else detect_lang(resolved_title, raw_text)
 
-    review_key = None if new_review else existing_review_key(target)
+    previous = {} if new_review else existing_review_payload(target)
+    review_key = previous.get("key")
+    if not isinstance(review_key, str):
+        review_key = None
+    if review_id is not None and review_key != review_id:
+        raise ValueError("Review ID does not match the target HTML. Select the page that exported the feedback.")
+
+    previous_ids = previous.get("appliedAnnotationIds")
+    confirmed = set()
+    if isinstance(previous_ids, list):
+        confirmed.update(item for item in previous_ids if isinstance(item, str) and ANNOTATION_ID_RE.fullmatch(item))
+    confirmed.update(applied)
     payload = {
         "key": review_key or "embedded-" + uuid.uuid4().hex,
         "renderId": "render-" + uuid.uuid4().hex,
@@ -725,6 +740,8 @@ def render(source: Path, target: Path, title: str | None, lang: str = "auto", ne
         "plain": plain,
         "lang": resolved_lang,
     }
+    if confirmed:
+        payload["appliedAnnotationIds"] = sorted(confirmed)
     data = json.dumps(payload, ensure_ascii=False).replace("<", r"\u003c")
     template = TEMPLATE.read_text(encoding="utf-8")
     if template.count(SLOT) != 1:
@@ -750,6 +767,9 @@ def main() -> None:
     parser.add_argument("-o", "--output", type=Path)
     parser.add_argument("--project")
     parser.add_argument("--new", action="store_true", help="Start a separate review instead of updating the active project review")
+    parser.add_argument("--review-id", help="Review ID from the copied feedback")
+    parser.add_argument("--applied", action="append", default=[], metavar="ANNOTATION_ID",
+                        help="Remove one handled annotation from the review on refresh; repeat for multiple items")
     parser.add_argument("--title")
     parser.add_argument("--lang", choices=("auto", "en", "zh"), default="auto")
     parser.add_argument("--show-config", action="store_true")
@@ -767,6 +787,12 @@ def main() -> None:
     if args.help:
         print_help()
         return
+
+    if args.review_id is not None or args.applied:
+        if not args.source or args.new or not args.review_id or not args.applied:
+            parser.error("--review-id and --applied must be used together when updating an existing review")
+        if any(not ANNOTATION_ID_RE.fullmatch(item) for item in args.applied):
+            parser.error("--applied requires a 32-character annotation ID from copied feedback")
 
     if args.serve_preview:
         if args.preview_root is None or not args.set_preview_port or args.set_preview_port <= 0:
@@ -864,11 +890,14 @@ def main() -> None:
         inferred_lang = args.lang if args.lang in ("zh", "en") else detect_lang(args.title or args.source.stem, raw_preview)
         suffix_tag = "-评审.html" if inferred_lang == "zh" else "-review.html"
         target = out_dir / f"{args.source.stem}{suffix_tag}"
-        if args.new:
-            target = unused_target(target)
 
     try:
-        check = render(args.source, target, args.title, lang=args.lang, new_review=args.new)
+        if args.new:
+            target = unused_target(target)
+        check = render(
+            args.source, target, args.title, lang=args.lang, new_review=args.new,
+            review_id=args.review_id, applied=tuple(args.applied),
+        )
         resolved = target.resolve()
         state_path = active_review_file(cfg, args.project)
         if state_path:

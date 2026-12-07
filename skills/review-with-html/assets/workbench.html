@@ -546,6 +546,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       labels: { color: '文字颜色', 'background-color': '背景颜色', fill: '填充颜色', stroke: '线条颜色', opacity: '不透明度', 'font-family': '字体', 'font-size': '字号', 'font-weight': '字重' },
       fonts: [['system-ui', '系统字体'], ['sans-serif', '无衬线'], ['serif', '衬线'], ['monospace', '等宽']],
       summaryIntro: title => title ? '请按以下批注修改《' + title + '》，并逐条回复处理结果。' : '请按以下批注逐条修改方案，并逐条回复处理结果。',
+      sReviewId: '评审编号：', sAnnotationId: '批注编号：',
       sLocation: '位置：', sRegion: '框选位置：',
       sViewport: vp => '（页面坐标，视口 ' + vp + '）', sQuote: '引用原文：', sShotPath: '截图本机绝对路径：',
       sElement: '元素：', sStyle: '样式：', sOpinion: '意见：',
@@ -585,6 +586,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       labels: { color: 'Color', 'background-color': 'Background', fill: 'Fill', stroke: 'Stroke', opacity: 'Opacity', 'font-family': 'Font', 'font-size': 'Font size', 'font-weight': 'Weight' },
       fonts: [['system-ui', 'System UI'], ['sans-serif', 'Sans-serif'], ['serif', 'Serif'], ['monospace', 'Monospace']],
       summaryIntro: title => title ? 'Please revise "' + title + '" based on the annotations below and reply to each item.' : 'Please revise this draft based on the annotations below and reply to each item.',
+      sReviewId: 'Review ID: ', sAnnotationId: 'Annotation ID: ',
       sLocation: 'Section: ', sRegion: 'Region: ',
       sViewport: vp => ' (viewport ' + vp + ')', sQuote: 'Quote: ', sShotPath: 'Screenshot path: ',
       sElement: 'Element: ', sStyle: 'Style: ', sOpinion: 'Note: ',
@@ -1113,7 +1115,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
   const outlineTargets = new Set();
   const d0 = window.reviewI18n.dict;
   window.reviewDocument = {title:doc.title, titles:{manuscript:d0.docTab,preview:d0.visualTab}, storagePrefix:prefix,
-    fileName:localDocs.has(id) ? (doc.fileName || doc.title) : 'documents.js ('+doc.title+')', sourcePaths:paths, outlineTargets, excerptView:!doc.paired && !doc.preview ? 'preview' : null, plainText:!!doc.plain, localOnly:true, renderId:doc.renderId || ''};
+    fileName:localDocs.has(id) ? (doc.fileName || doc.title) : 'documents.js ('+doc.title+')', sourcePaths:paths, outlineTargets, excerptView:!doc.paired && !doc.preview ? 'preview' : null, plainText:!!doc.plain, localOnly:true, reviewId:embedded?.key, appliedIds:embedded?.appliedAnnotationIds || []};
   document.title=doc.title+d0.titleSuffix;
   const outlines = new Map();
   for (const view of [article,preview]) {
@@ -1296,6 +1298,8 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
         note.localImage || note.url || note.path) return null;
     return JSON.stringify([note.view, note.start, note.end, note.original]);
   }
+  const annotationId = note => note.revisionId || note.id;
+  const appliedIds = new Set(config.appliedIds);
   // 旧版连点可能写出一模一样的自动划线。打开时合并显示，手写意见各自保留。
   function groupRepeatedStrikes(records) {
     const seen = new Map();
@@ -1305,6 +1309,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       const first = seen.get(key);
       if (!first) { seen.set(key, note); return true; }
       (first.duplicateIds ||= []).push(note.id);
+      (first.duplicateAnnotationIds ||= []).push(annotationId(note));
       return false;
     });
   }
@@ -1318,7 +1323,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
         try {
           const item = JSON.parse(localStorage.getItem(key));
           if (!item || !views[item.view] || typeof item.id !== 'string' || typeof item.opinion !== 'string') continue;
-          if (config.renderId && item.deliveredRenderId && item.deliveredRenderId !== config.renderId) {
+          if (appliedIds.has(annotationId(item))) {
             expired.push([key, item]);
             continue;
           }
@@ -1682,7 +1687,8 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
   function summaryText() {
     if (!notes.length) return '';
     const d = i18n();
-    return [d.summaryIntro(config.title), ...notes.map((n, i) => {
+    const intro = d.summaryIntro(config.title) + (config.reviewId ? '\n' + d.sReviewId + config.reviewId : '');
+    return [intro, ...notes.map((n, i) => {
       const lines = [(i+1) + '. ' + d.sLocation + n.location];
       if (n.area) lines.push(d.sRegion + n.area + (n.viewport ? d.sViewport(n.viewport) : ''));
       if (n.quote) lines.push(d.sQuote + n.quote);
@@ -1693,6 +1699,10 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       }
       const opinionText = n.type === '删除' && n.opinion === '删除所选原文。' ? d.defaultStrikeOpinion : n.opinion;
       if (opinionText) lines.push(d.sOpinion + opinionText);
+      if (config.reviewId) {
+        const ids = [annotationId(n), ...(n.duplicateAnnotationIds || [])];
+        lines.push(d.sAnnotationId + ids.join(', '));
+      }
       return lines.join('\n');
     })].join('\n\n');
   }
@@ -1755,19 +1765,6 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
     pendingRemoval = [];
   });
   $('clear').onclick = () => confirmRemoval([...notes], true);
-  function markNotesDelivered() {
-    if (!config.renderId) return;
-    for (const note of notes) {
-      for (const id of [note.id, ...(note.duplicateIds || [])]) {
-        try {
-          const key = prefix + id, record = JSON.parse(localStorage.getItem(key));
-          if (!record) continue;
-          record.deliveredRenderId = config.renderId;
-          localStorage.setItem(key, JSON.stringify(record));
-        } catch { /* 无法标记时保留批注，不在下次渲染时清除 */ }
-      }
-    }
-  }
   $('copy').onclick = async () => {
     const d = i18n();
     const value = summaryText();
@@ -1776,13 +1773,14 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       $('summary').focus(); $('summary').select();
       if (!document.execCommand('copy')) { toast(d.toastCopyFallback); return; }
     }
-    markNotesDelivered();
     $('copy').textContent = d.copied; toast(d.toastCopied);
     setTimeout(() => { $('copy').textContent = i18n().copyBtn; }, 1700);
   };
+  function newAnnotationId() {
+    return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8,'0')).join('');
+  }
   function newNote(note) {
-    const id = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8,'0')).join('');
-    return { id, time: Date.now(), type: '批注', ...note };
+    return { id: newAnnotationId(), time: Date.now(), type: '批注', ...note };
   }
   // 一次选区操作可能跨多条记录。任何写入失败时恢复此前写入的键。
   function persistNotes(changes) {
@@ -1793,8 +1791,10 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
         if (copy && automaticStrikeKey(copy) === automaticStrikeKey(before)) writes.set(id, null);
       }
       if (after) {
-        const { duplicateIds, ...record } = after;
+        const { duplicateIds, duplicateAnnotationIds, ...record } = after;
         delete record.deliveredRenderId;
+        // An older export must not clear an annotation after it has been edited.
+        if (before) record.revisionId = newAnnotationId();
         writes.set(record.id, JSON.stringify(record));
       } else writes.set(before.id, null);
     }

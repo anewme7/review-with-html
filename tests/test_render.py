@@ -227,7 +227,7 @@ class ReviewWithHtmlTest(unittest.TestCase):
         data = raw.split('<script type="application/json" id="embedded-review">', 1)[1].split('</script>', 1)[0]
         return json.loads(data)
 
-    def test_rerender_assigns_new_render_id_and_marks_delivered_notes(self) -> None:
+    def test_rerender_assigns_new_render_id_without_resolving_notes(self) -> None:
         src = self.home / "draft.md"
         src.write_text("# Draft\n\nBody\n", encoding="utf-8")
         out = self.home / "review.html"
@@ -240,9 +240,53 @@ class ReviewWithHtmlTest(unittest.TestCase):
         second_info = json.loads(second.stdout)
         self.assertEqual(second_info["output_path"], first_info["output_path"])
         self.assertNotEqual(second_info["render_id"], first_id)
-        workbench = (SKILL_DIR / "assets" / "workbench.html").read_text(encoding="utf-8")
-        for token in ("markNotesDelivered", "deliveredRenderId", "config.renderId"):
-            self.assertIn(token, workbench)
+        self.assertNotIn("appliedAnnotationIds", self.payload(out))
+
+    def test_applied_annotation_ids_accumulate_only_in_matching_review(self) -> None:
+        src = self.home / "draft.md"
+        src.write_text("# Draft\n\nBody\n", encoding="utf-8")
+        first = self.run_render(str(src), "--project", "alpha")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        info = json.loads(first.stdout)
+        out = Path(info["output_path"])
+        review_id = info["review_id"]
+        first_id, second_id = "a" * 32, "b" * 32
+        confirm = ("--review-id", review_id, "--applied", first_id)
+        original = out.read_bytes()
+        for options in (
+            ("--review-id", "other-review", "--applied", first_id),
+            ("--review-id", review_id, "--applied", "1"),
+            ("--applied", first_id),
+            (*confirm, "--new"),
+        ):
+            with self.subTest(options=options):
+                result = self.run_render(str(src), "--project", "alpha", *options)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(out.read_bytes(), original)
+
+        src.write_text("# Draft\n\nUpdated body\n", encoding="utf-8")
+        result = self.run_render(str(src), "--project", "alpha", *confirm)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["output_path"], info["output_path"])
+        self.assertEqual(self.payload(out)["appliedAnnotationIds"], [first_id])
+
+        result = self.run_render(str(src), "--project", "alpha", *confirm, "--applied", second_id)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_render(str(src), "--project", "alpha")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.payload(out)["appliedAnnotationIds"], [first_id, second_id])
+
+        result = self.run_render(str(src), "--project", "alpha", "--new")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        separate = Path(json.loads(result.stdout)["output_path"])
+        self.assertNotIn("appliedAnnotationIds", self.payload(separate))
+
+        result = self.run_render(str(src), "-o", str(out), "--new")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        explicit = Path(json.loads(result.stdout)["output_path"])
+        self.assertNotEqual(explicit, out)
+        self.assertEqual(self.payload(out)["appliedAnnotationIds"], [first_id, second_id])
+        self.assertNotIn("appliedAnnotationIds", self.payload(explicit))
 
     def test_review_identity_survives_content_changes(self) -> None:
         src = self.home / "draft.md"
