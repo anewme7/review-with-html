@@ -1276,6 +1276,62 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
   const i18n = () => window.reviewI18n.dict;
   const viewTitle = id => id === 'preview' || id === 'visual' ? i18n().visualTab : i18n().docTab;
   const typeLabel = type => i18n().types[type] || type;
+  // 深色模式：作者图里主题色板认不出的颜色按明暗翻转，浅底变深、深字和细线变浅，饱和深色块及其白字保持原样。
+  const colorProbe = document.createElement('canvas').getContext('2d');
+  function rgbOf(value) {
+    if (!value || /^(none|transparent|currentcolor|inherit)$/i.test(value.trim()) || /url\(/i.test(value)) return null;
+    colorProbe.fillStyle = '#010203';
+    colorProbe.fillStyle = value;
+    const out = colorProbe.fillStyle;
+    if (out === '#010203' && !/^#010203$/i.test(value.trim())) return null;
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(out) || /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(out);
+    if (!m) return null;
+    return out.startsWith('#') ? m.slice(1, 4).map(h => parseInt(h, 16)) : m.slice(1, 4).map(Number);
+  }
+  function toHsl([r, g, b]) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+    if (!d) return [0, 0, l];
+    const s = d / (1 - Math.abs(2 * l - 1));
+    const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [(h * 60 + 360) % 360, s, l];
+  }
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  function darkColor(rgb, prop, tag) {
+    const [h, s, l] = toHsl(rgb);
+    let nl = l, ns = s;
+    if (prop === 'stroke') nl = l < 0.5 ? clamp(1 - l, 0.55, 0.85) : l > 0.75 ? 0.4 : l;
+    else if (tag === 'text' || tag === 'tspan') nl = l < 0.5 ? clamp(1 - l, 0.68, 0.93) : l;
+    else if (l > 0.6) { nl = clamp(1 - l, 0.12, 0.3); ns = s * 0.8; }
+    else if (s < 0.25) nl = clamp(1 - l, 0.55, 0.8);
+    if (nl === l && ns === s) return null;
+    return 'hsl(' + h.toFixed(1) + ' ' + (ns * 100).toFixed(1) + '% ' + (nl * 100).toFixed(1) + '%)';
+  }
+  const adapted = new Set();
+  function adaptDiagrams() {
+    for (const el of adapted) { el.style.removeProperty('fill'); el.style.removeProperty('stroke'); }
+    adapted.clear();
+    if (document.documentElement.dataset.palette !== 'dark') return;
+    for (const view of Object.values(views)) {
+      for (const el of view.querySelectorAll('svg *')) {
+        if (!(el instanceof SVGElement)) continue;
+        const style = getComputedStyle(el);
+        for (const prop of ['fill', 'stroke']) {
+          const own = el.getAttribute(prop);
+          const rgb = rgbOf(own);
+          const computed = rgbOf(style[prop]);
+          // 有主题规则接管的颜色，计算值已和作者原值不同，保持主题配色。
+          if (rgb ? !computed || computed.join() !== rgb.join() : !(prop === 'fill' && /^(text|tspan)$/.test(el.localName) && computed?.join() === '0,0,0')) continue;
+          const next = darkColor(rgb || computed, prop, el.localName);
+          if (!next) continue;
+          el.style.setProperty(prop, next);
+          adapted.add(el);
+        }
+      }
+    }
+  }
+  adaptDiagrams();
+  new MutationObserver(adaptDiagrams).observe(document.documentElement, {attributes: true, attributeFilter: ['data-palette', 'data-style']});
   let lastOnline = false;
   function applyChromeLang() {
     const d = i18n();
