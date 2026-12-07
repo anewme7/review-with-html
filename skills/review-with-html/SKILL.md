@@ -27,6 +27,7 @@ Run `python3 "<skill-dir>/scripts/render.py" --show-config --project "<project-n
 ### Step 2: Write the Source Draft in `project_dir` (Never Pollute the Project Repo)
 - **Default (Markdown `.md`)**: Write a clean `.md` file in `project_dir`. Put the full original document first, add a standalone separator line `<!-- view:visual -->`, and put the concise visual summary / decision table / local images after it. Local images (`![caption](path)` or `<img src="...">`) are automatically base64-embedded into the single HTML file with an **Annotate figure** button.
 - **When custom vector diagrams are needed (`.html`)**: Write a paired HTML draft containing one `<article data-view="document">` and one `<article data-view="visual">`. Use `<h2>` headings for the table of contents and static inline `<svg>` for diagrams.
+- **Hard rule — the Document view is lossless**: Keep every paragraph, list item, table row and column, and code block of the source `.md` / draft. Only convert it to HTML and align heading levels; when merging several documents into one review page, add only part/section headings to join them. Never shorten, summarize, or drop tables in the Document view. Put every condensed summary and diagram in the Visual view.
 
 ### Step 3: Render, Self-Check, and Deliver
 Run:
