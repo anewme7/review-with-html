@@ -57,11 +57,17 @@ python3 skills/review-with-html/scripts/render.py \
 
 ```markdown
 # 完整方案原文
+<!-- summary -->
+用几句话总结全文。
+<!-- /summary -->
 （这里放完整的方案细节，对应左侧「文档页」。）
 
 <!-- view:visual -->
 
 # 方案速览
+<!-- summary -->
+![全文结构总览图](overview.svg)
+<!-- /summary -->
 ![导出流程示意图](export-flow.svg)
 
 | 待定项 | 方案 A（推荐） | 方案 B |
@@ -69,7 +75,7 @@ python3 skills/review-with-html/scripts/render.py \
 | 导出列范围 | 只导可见列 | 导出全部字段 |
 ```
 
-同时也支持直接渲染双页 `.html` 原稿（包含 `<article data-view="document">` 与 `<article data-view="visual">` 及内联 `<svg>`），以及纯文本 `.txt`。
+同时也支持直接渲染双页 `.html` 原稿（包含 `<article data-view="document">` 与 `<article data-view="visual">` 及内联 `<svg>`），以及纯文本 `.txt`。两页开头用 `<!-- summary -->` 包起来的内容（HTML 原稿用 `<section data-role="summary">`）会显示为「导读 / 总览」。转换或合订已有 Markdown 时加 `--original <原文.md>`，脚本会核对文档页有没有漏掉原文任何一行，漏了会在 `self_check: WARN` 里列出来。页面里鼠标悬浮批注即可看到批注内容，点一下会定位到右侧批注列表。
 
 ## 自定义目录与可选远程 / 尾网预览
 

@@ -503,6 +503,30 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
   :root[data-style=overview] {--bar:58px;}
 }
 
+/* 开篇导读 / 总览：作者在每页开头写的提领全文的摘要。 */
+:is(#manuscript,#preview) section[data-role=summary] { margin:4px 0 32px; padding:18px 20px 16px; border:1px solid var(--border); border-left:4px solid var(--accent); border-radius:var(--corner); background:var(--accent-soft); }
+:is(#manuscript,#preview) section[data-role=summary]::before { content:attr(data-label); display:inline-block; margin-bottom:10px; padding:1px 10px; border-radius:999px; font-size:12px; font-weight:650; letter-spacing:.04em; color:var(--on-accent); background:var(--accent); }
+:is(#manuscript,#preview) section[data-role=summary] > :last-child { margin-bottom:0; }
+:is(#manuscript,#preview) section[data-role=summary] :is(ul,ol) { margin-top:0; }
+:is(#manuscript,#preview) section[data-role=summary] .diagram-wrap { background:var(--surface); }
+/* 目录：章下小节缩进，带批注的条目显示数量。 */
+:is(nav.reader-nav,#outline) a.toc-sub { padding-left:24px !important; font-size:12.5px !important; }
+:is(nav.reader-nav,#outline) a.toc-summary { font-weight:650; color:var(--accent) !important; }
+:is(nav.reader-nav,#outline) a[data-notes]::after { content:attr(data-notes); float:right; min-width:18px; margin-left:6px; padding:0 5px; border-radius:9px; font-size:11px; font-weight:650; line-height:18px; text-align:center; color:var(--on-accent); background:var(--accent); }
+/* 悬浮批注卡片 */
+#reading mark[data-note], #reading [data-noted] { cursor:pointer; }
+#reading [data-noted] { outline:1px dashed var(--accent); outline-offset:3px; }
+#note-peek { position:fixed; z-index:30; max-width:min(340px,calc(100vw - 16px)); padding:10px 12px 8px; border:1px solid var(--border-strong); border-radius:var(--corner); background:var(--surface); color:var(--ink); box-shadow:0 12px 32px rgb(15 25 40 / 18%); font-size:13px; line-height:1.6; pointer-events:none; }
+#note-peek[hidden] { display:none; }
+#note-peek .peek-item + .peek-item { margin-top:8px; padding-top:8px; border-top:1px solid var(--border); }
+#note-peek .peek-meta { display:flex; gap:7px; align-items:center; font-size:12px; color:var(--ink-muted); }
+#note-peek .peek-meta b { color:var(--accent); }
+#note-peek .peek-type { padding:0 7px; border-radius:999px; background:var(--accent-soft); color:var(--accent); }
+#note-peek .peek-strike { background:var(--coral-soft,#f9e4df); color:var(--coral,#a42d22); }
+#note-peek .peek-text { margin:4px 0 6px; white-space:pre-wrap; overflow-wrap:anywhere; }
+#note-peek .peek-hint { display:block; color:var(--ink-light); font-size:11.5px; }
+#notes li.target-flash { outline:2px solid var(--accent); outline-offset:-2px; }
+
 </style>
   <script>
 (() => {
@@ -531,6 +555,8 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       langButton: 'EN', langSwitchTitle: 'Switch to English',
       edit: '编辑', undoStrike: '撤销划线', removeNote: '移除批注', downloadPng: '下载 PNG',
       jumpTitle: loc => '跳回正文 · ' + loc, pagePosTitle: loc => '页面位置 · ' + loc,
+      summaryDoc: '导读', summaryVisual: '总览', peekHint: '点击定位到批注列表', peekStrike: '建议删除这段原文',
+      outlineCount: n => n + ' 条批注',
       toastUnstruck: '已撤销选区内的删除', toastStruck: '已标记删除',
       toastStrikeErr: '浏览器未能更新划线，请检查本机存储。',
       toastStorageErr: '浏览器无法更新本地记录。', toastSaved: '批注已保存',
@@ -571,6 +597,8 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       langButton: '中文', langSwitchTitle: '切换到中文',
       edit: 'Edit', undoStrike: 'Undo strike', removeNote: 'Remove', downloadPng: 'Download PNG',
       jumpTitle: loc => 'Jump to source · ' + loc, pagePosTitle: loc => 'Page position · ' + loc,
+      summaryDoc: 'Overview', summaryVisual: 'At a glance', peekHint: 'Click to find it in the list', peekStrike: 'Suggests deleting this text',
+      outlineCount: n => n + (n === 1 ? ' annotation' : ' annotations'),
       toastUnstruck: 'Removed strikethrough in selection', toastStruck: 'Marked for deletion',
       toastStrikeErr: 'Could not update strikethrough. Check browser storage.',
       toastStorageErr: 'Could not update local storage.', toastSaved: 'Annotation saved',
@@ -1036,6 +1064,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       }
       if (skipped.has(tag) || node.hidden) continue;
       const el = document.createElement(allowed.has(tag) ? tag : 'span');
+      if (tag === 'section' && node.getAttribute('data-role') === 'summary') el.dataset.role = 'summary';
       if (tag==='td' || tag==='th') {
         el.colSpan=node.colSpan || 1; el.rowSpan=node.rowSpan || 1;
       }
@@ -1118,19 +1147,81 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
     fileName:localDocs.has(id) ? (doc.fileName || doc.title) : 'documents.js ('+doc.title+')', sourcePaths:paths, outlineTargets, excerptView:!doc.paired && !doc.preview ? 'preview' : null, plainText:!!doc.plain, localOnly:true, reviewId:embedded?.key, appliedIds:embedded?.appliedAnnotationIds || []};
   document.title=doc.title+d0.titleSuffix;
   const outlines = new Map();
+  const outlineHeadings = new Map();
+  function summaryLabel(view) { return view === preview ? window.reviewI18n.dict.summaryVisual : window.reviewI18n.dict.summaryDoc; }
   for (const view of [article,preview]) {
-    const links = [...view.querySelectorAll('h2')].map((heading,index) => {
-      const section = heading.closest('section');
-      const target = section?.querySelector('h2') === heading ? section : heading;
-      if (!target.id) target.id = (view === preview ? 'preview-chapter-' : 'chapter-') + (index+1);
+    const links = [], headings = [];
+    const summary = view.querySelector('section[data-role="summary"]');
+    if (summary) {
+      summary.dataset.label = summaryLabel(view);
+      if (!summary.id) summary.id = (view === preview ? 'preview-' : '') + 'overview';
+      outlineTargets.add(summary);
+      const link = document.createElement('a');
+      link.href = '#' + summary.id;
+      link.className = 'toc-summary';
+      link.textContent = summary.dataset.label;
+      links.push(link);
+    }
+    let chapter = 0, sub = 0;
+    // 二级标题沿用原有编号，旧链接与旧批注位置不变；三级标题挂在所属章节下。
+    for (const heading of view.querySelectorAll('h2,h3')) {
+      if (heading.closest('section[data-role="summary"]')) continue;
+      const level = heading.localName === 'h2' ? 2 : 3;
+      let target = heading;
+      if (level === 2) {
+        chapter++; sub = 0;
+        const section = heading.closest('section');
+        if (section?.querySelector('h2') === heading) target = section;
+        if (!target.id) target.id = (view === preview ? 'preview-chapter-' : 'chapter-') + chapter;
+      } else {
+        sub++;
+        if (!target.id) target.id = (view === preview ? 'preview-chapter-' : 'chapter-') + chapter + '-' + sub;
+      }
       outlineTargets.add(target);
       const link = document.createElement('a');
       link.href = '#' + target.id;
       link.textContent = heading.textContent;
-      return link;
-    });
+      if (level === 3) link.className = 'toc-sub';
+      links.push(link);
+      headings.push({heading, level, link});
+    }
     outlines.set(view,links);
+    outlineHeadings.set(view,headings);
   }
+  // 目录上标出每章批注数，长文审阅时一眼看到意见集中在哪里。
+  function countOutline() {
+    const d = window.reviewI18n.dict;
+    for (const [view, headings] of outlineHeadings) {
+      const ids = headings.map(() => new Set());
+      for (const el of view.querySelectorAll('mark[data-note],[data-noted]')) {
+        let owner = -1;
+        headings.forEach(({heading}, i) => {
+          if (heading === el || heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING || heading.contains(el)) owner = i;
+        });
+        if (owner < 0) continue;
+        const noteIds = (el.dataset.note || el.dataset.noted).split(' ');
+        noteIds.forEach(n => ids[owner].add(n));
+        if (headings[owner].level === 3) {
+          for (let i = owner - 1; i >= 0; i--) if (headings[i].level === 2) { noteIds.forEach(n => ids[i].add(n)); break; }
+        }
+      }
+      headings.forEach(({link}, i) => {
+        if (ids[i].size) { link.dataset.notes = ids[i].size; link.title = d.outlineCount(ids[i].size); }
+        else { delete link.dataset.notes; link.removeAttribute('title'); }
+      });
+    }
+  }
+  window.reviewOutline = {count: countOutline};
+  window.addEventListener('review-lang-change', () => {
+    for (const view of [article,preview]) {
+      const summary = view.querySelector('section[data-role="summary"]');
+      if (!summary) continue;
+      summary.dataset.label = summaryLabel(view);
+      const link = outlines.get(view).find(a => a.classList.contains('toc-summary'));
+      if (link) link.textContent = summary.dataset.label;
+    }
+    countOutline();
+  });
   function showOutline() {
     const links = outlines.get(article.hidden ? preview : article);
     $('outline-links').replaceChildren(...links);
@@ -1718,6 +1809,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
     const list = $('notes'); list.replaceChildren();
     notes.forEach((note, i) => {
       const li = make('li'), meta = make('div', 'note-meta');
+      li.dataset.noteId = note.id;
       meta.append(make('b', null, '#' + (i+1)), make('span', null, typeLabel(note.type)), make('span', null, '[' + viewTitle(note.view) + ']'));
       const cue = note.quote || note.location;
       const quote = action((note.kind === 'element' ? '<' + note.elementTag + '> · ' : '') + cue.slice(0,80), () => jump(note));
@@ -1744,7 +1836,77 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
     });
     Object.values(views).forEach(highlights);
     applyElementStyles();
+    markNotedElements();
+    window.reviewOutline?.count();
   }
+  // 元素与图片批注没有文字底色，用标记让悬浮卡片和目录计数也能找到它们。
+  function markNotedElements() {
+    for (const el of document.querySelectorAll('#reading [data-noted]')) el.removeAttribute('data-noted');
+    for (const note of notes) {
+      let el = null;
+      if (note.kind === 'element') el = sourceElements.get(note.view + ':' + note.sources?.[0]);
+      else if (note.kind === 'figure' && note.target) el = $(note.target);
+      if (!el || !views[note.view]?.contains(el)) continue;
+      el.dataset.noted = el.dataset.noted ? el.dataset.noted + ' ' + note.id : note.id;
+    }
+  }
+  // 悬浮在批注上时直接显示意见内容；点击定位到右侧列表中的对应条目。
+  const peek = document.createElement('div');
+  peek.id = 'note-peek';
+  peek.setAttribute('role', 'tooltip');
+  peek.hidden = true;
+  document.body.append(peek);
+  let peekFor = null, peekTimer = 0;
+  function notedTarget(node) {
+    const el = node instanceof Element ? node : node?.parentElement;
+    return el?.closest('#reading mark[data-note], #reading [data-noted]') || null;
+  }
+  function peekNotes(el) {
+    const ids = (el.dataset.note || el.dataset.noted || '').split(' ');
+    return notes.map((note, i) => ({note, num: i + 1})).filter(({note}) => ids.includes(note.id));
+  }
+  function showPeek(el) {
+    const items = peekNotes(el);
+    if (!items.length) return hidePeek();
+    const d = i18n();
+    peek.replaceChildren();
+    for (const {note, num} of items) {
+      const row = make('div', 'peek-item');
+      const meta = make('div', 'peek-meta');
+      meta.append(make('b', null, '#' + num), make('span', note.type === '删除' ? 'peek-type peek-strike' : 'peek-type', typeLabel(note.type)));
+      const strikeOnly = note.type === '删除' && (!note.opinion || note.opinion === '删除所选原文。');
+      row.append(meta, make('p', 'peek-text', strikeOnly ? d.peekStrike : note.opinion || note.quote || ''));
+      peek.append(row);
+    }
+    peek.append(make('small', 'peek-hint', d.peekHint));
+    peek.hidden = false;
+    const rect = (el.getClientRects()[0] || el.getBoundingClientRect());
+    const top = rect.bottom + 8 + peek.offsetHeight > innerHeight ? rect.top - peek.offsetHeight - 8 : rect.bottom + 8;
+    peek.style.top = Math.max(8, top) + 'px';
+    peek.style.left = Math.max(8, Math.min(innerWidth - peek.offsetWidth - 8, rect.left)) + 'px';
+    peekFor = el;
+  }
+  function hidePeek() { peek.hidden = true; peekFor = null; }
+  $('reading').addEventListener('mouseover', event => {
+    const el = notedTarget(event.target);
+    clearTimeout(peekTimer);
+    if (!el || picking || draft) { if (peekFor) peekTimer = setTimeout(hidePeek, 120); return; }
+    if (el !== peekFor) showPeek(el);
+  });
+  $('reading').addEventListener('mouseleave', () => { clearTimeout(peekTimer); peekTimer = setTimeout(hidePeek, 120); });
+  window.addEventListener('scroll', hidePeek, {passive: true});
+  $('reading').addEventListener('click', event => {
+    const el = notedTarget(event.target);
+    if (!el || picking || !window.getSelection()?.isCollapsed) return;
+    const first = peekNotes(el)[0];
+    if (!first) return;
+    if (compact.matches ? !drawer : folded) showPanel(true);
+    const li = $('notes').querySelector('li[data-note-id="' + CSS.escape(first.note.id) + '"]');
+    if (!li) return;
+    li.scrollIntoView({block: 'nearest'});
+    li.classList.add('target-flash');
+    setTimeout(() => li.classList.remove('target-flash'), 1400);
+  });
   function removeNotes(items) {
     try { persistNotes(items.map(note => [note, null])); }
     catch { toast(i18n().toastStorageErr); }

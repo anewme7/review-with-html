@@ -1,5 +1,11 @@
 # Weekly Report CSV Export Proposal
 
+<!-- summary -->
+- What: a one-click CSV export on the weekly report, streaming within 2 seconds for up to 50,000 rows.
+- To decide: which columns to export and whether to escape formula characters.
+- Rollout: verify in an isolated preview with three spreadsheet apps, then ship.
+<!-- /summary -->
+
 This proposal adds a one-click CSV export button to the weekly sales report so operators can open snapshots directly in Excel or Numbers without copying tables by hand.
 
 ## Goals and Non-Goals
@@ -23,9 +29,9 @@ This proposal adds a one-click CSV export button to the weekly sales report so o
 
 # Visual Summary · CSV Export
 
-## Pipeline Overview
-
+<!-- summary -->
 ![CSV Export Pipeline](export-flow.svg)
+<!-- /summary -->
 
 ## Key Trade-offs
 

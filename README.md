@@ -57,11 +57,17 @@ Write normal Markdown and insert a single separator line `<!-- view:visual -->`:
 
 ```markdown
 # Full Proposal
+<!-- summary -->
+A few sentences that sum up the whole document.
+<!-- /summary -->
 (Complete text goes in the Document view.)
 
 <!-- view:visual -->
 
 # Visual Summary
+<!-- summary -->
+![Overview diagram](overview.svg)
+<!-- /summary -->
 ![Architecture Diagram](architecture.svg)
 
 | Option | Pros | Trade-offs |
@@ -69,7 +75,7 @@ Write normal Markdown and insert a single separator line `<!-- view:visual -->`:
 | A (Recommended) | Simple | ... |
 ```
 
-You can also pass paired `.html` drafts (`<article data-view="document">` + `<article data-view="visual">`) with inline `<svg>` diagrams, or plain `.txt` files.
+You can also pass paired `.html` drafts (`<article data-view="document">` + `<article data-view="visual">`) with inline `<svg>` diagrams, or plain `.txt` files. The `<!-- summary -->` block (`<section data-role="summary">` in HTML) opens each view as the overview. Pass `--original <file.md>` to check that the Document view kept every line of the source; `self_check` turns `WARN` and lists anything missing. Hover an annotation in the page to read it; click it to find it in the list.
 
 ## Configuration & Optional Remote Preview
 

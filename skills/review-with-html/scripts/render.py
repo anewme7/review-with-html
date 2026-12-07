@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import html
+from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -31,6 +32,10 @@ ACTIVE_REVIEW_FILE = ".active-review.json"
 DEFAULT_OUTPUT_DIR = Path.home() / "review-with-html"
 VISUAL_SPLIT_RE = re.compile(r"^\s*<!--\s*view\s*:\s*visual\s*-->\s*$", re.IGNORECASE | re.MULTILINE)
 ANNOTATION_ID_RE = re.compile(r"[0-9a-f]{32}")
+SUMMARY_OPEN_RE = re.compile(r"^\s*<!--\s*summary\s*-->\s*$", re.IGNORECASE)
+SUMMARY_CLOSE_RE = re.compile(r"^\s*<!--\s*/summary\s*-->\s*$", re.IGNORECASE)
+PART_HEADING_RE = re.compile(r"^\s*(上篇|中篇|下篇|第[一二三四五六七八九十百0-9]+篇|Part\s+[0-9IVXLivxl]+\b)", re.IGNORECASE)
+INLINE_MARK_RE = re.compile(r"[\s*_`~]+")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 IMAGE_MIMES = {
     ".png": "image/png",
@@ -77,6 +82,8 @@ Notes / 说明:
   - Insert a line `<!-- view:visual -->` in Markdown to split Document + Visual views.
   - Reusing --project updates its active HTML; pass --new only for a separate review.
   - After applying feedback: --review-id <id> --applied <annotation-id> (repeat --applied for each item).
+  - Pass --original <file.md> (repeatable) to verify the Document view keeps every source line; self_check turns WARN and lists what is missing.
+  - Open each view with <section data-role="summary"> (Markdown: <!-- summary --> … <!-- /summary -->); it is shown as the overview and skipped by the lossless check.
   - Preview is off by default. A configured port serves only generated review HTML on 127.0.0.1 until --stop-preview or --clear-preview.
   - UI language defaults to auto-detection and can be toggled live (EN / 中文) in the top bar."""
     )
@@ -259,6 +266,7 @@ def markdown_to_html(md_text: str, base_dir: Path | None = None) -> str:
     i = 0
     n = len(lines)
     in_section = False
+    in_summary = False
 
     def close_section() -> None:
         nonlocal in_section
@@ -271,6 +279,18 @@ def markdown_to_html(md_text: str, base_dir: Path | None = None) -> str:
         stripped = line.strip()
 
         if not stripped:
+            i += 1
+            continue
+
+        if SUMMARY_OPEN_RE.match(stripped) and not in_summary:
+            close_section()
+            out.append('<section data-role="summary">')
+            in_summary = True
+            i += 1
+            continue
+        if SUMMARY_CLOSE_RE.match(stripped) and in_summary:
+            out.append("</section>")
+            in_summary = False
             i += 1
             continue
 
@@ -289,7 +309,7 @@ def markdown_to_html(md_text: str, base_dir: Path | None = None) -> str:
         if hm:
             level = len(hm.group(1))
             content = format_inline_md(hm.group(2).strip(), base_dir)
-            if level == 2:
+            if level == 2 and not in_summary:
                 close_section()
                 out.append("<section>")
                 in_section = True
@@ -372,6 +392,8 @@ def markdown_to_html(md_text: str, base_dir: Path | None = None) -> str:
             i += 1
         out.append("<p>" + "<br>".join(para) + "</p>")
 
+    if in_summary:
+        out.append("</section>")
     close_section()
     return "\n".join(out)
 
@@ -386,6 +408,132 @@ def convert_markdown_source(md_text: str, base_dir: Path | None = None) -> str:
             f'<article data-view="visual">\n{vis_html}\n</article>\n'
         )
     return markdown_to_html(md_text, base_dir)
+
+
+class _ViewReader(HTMLParser):
+    """Collect the reading text and headings of one view, skipping authored summary blocks."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.text: list[str] = []
+        self.headings: list[tuple[int, str]] = []
+        self.summaries = 0
+        self._summary_depth = 0
+        self._section_depth = 0
+        self._heading: list[str] | None = None
+        self._level = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "section":
+            self._section_depth += 1
+            if not self._summary_depth and dict(attrs).get("data-role") == "summary":
+                self._summary_depth = self._section_depth
+                self.summaries += 1
+        elif not self._summary_depth and re.fullmatch(r"h[1-6]", tag):
+            self._heading, self._level = [], int(tag[1])
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "section":
+            if self._summary_depth == self._section_depth:
+                self._summary_depth = 0
+            self._section_depth = max(0, self._section_depth - 1)
+        elif self._heading is not None and tag == f"h{self._level}":
+            self.headings.append((self._level, "".join(self._heading).strip()))
+            self._heading = None
+
+    def handle_data(self, data: str) -> None:
+        if self._summary_depth:
+            return
+        self.text.append(data)
+        if self._heading is not None:
+            self._heading.append(data)
+
+
+def read_view(fragment: str) -> _ViewReader:
+    reader = _ViewReader()
+    reader.feed(fragment)
+    reader.close()
+    return reader
+
+
+def split_views(rendered: str) -> tuple[str, str | None]:
+    doc = re.search(r'<article[^>]*data-view="document"[^>]*>(.*?)</article>', rendered, re.S)
+    vis = re.search(r'<article[^>]*data-view="visual"[^>]*>(.*?)</article>', rendered, re.S)
+    if doc and vis:
+        return doc.group(1), vis.group(1)
+    return rendered, None
+
+
+def squash(text: str) -> str:
+    return INLINE_MARK_RE.sub("", html.unescape(text))
+
+
+def source_units(md_text: str) -> list[str]:
+    """Every line of body text, list item, table cell and code line in an original Markdown file."""
+    units: list[str] = []
+    in_code = False
+    for line in md_text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            units.append(stripped)
+            continue
+        if not stripped or is_table_sep(stripped) or stripped.startswith("<!--") or re.fullmatch(r"(\*{3,}|-{3,}|_{3,})", stripped):
+            continue
+        if stripped.count("|") >= 2:
+            units.extend(split_table_row(stripped))
+            continue
+        units.append(re.sub(r"^(?:(?:#{1,6}|>|[-*+]|\d+\.)(?:\s+|$))+", "", stripped))
+    cleaned = []
+    for unit in units:
+        unit = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", unit)
+        unit = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", unit)
+        cleaned.append(re.sub(r"<[^>]+>", "", unit))
+    return [unit for unit in cleaned if len(squash(unit)) >= 2]
+
+
+def check_lossless(document_text: str, originals: tuple[Path, ...]) -> list[str]:
+    warnings: list[str] = []
+    haystack = squash(document_text)
+    for original in originals:
+        units = source_units(original.read_text(encoding="utf-8-sig"))
+        missing = [unit for unit in units if squash(unit) not in haystack]
+        if missing:
+            samples = "; ".join("«" + unit[:40] + ("…" if len(unit) > 40 else "") + "»" for unit in missing[:3])
+            warnings.append(
+                f"Document view is missing {len(missing)} of {len(units)} lines from {original.name}: {samples}. "
+                "Restore them verbatim; summaries belong in the Visual view or the summary block."
+            )
+    return warnings
+
+
+def check_structure(rendered: str) -> list[str]:
+    warnings: list[str] = []
+    document, visual = split_views(rendered)
+    doc = read_view(document)
+    seen_part = False
+    misplaced: list[str] = []
+    for level, text in doc.headings:
+        if level == 2 and PART_HEADING_RE.match(text):
+            seen_part = True
+        elif level == 2 and seen_part:
+            misplaced.append(text)
+    if misplaced:
+        samples = "; ".join("«" + text[:40] + "»" for text in misplaced[:3])
+        warnings.append(
+            f"{len(misplaced)} section headings inside merged parts are h2 ({samples}). "
+            "Use h2 only for each part and h3 for its sections so every part gets the same outline depth."
+        )
+    if visual is not None:
+        for name, fragment in (("Document", document), ("Visual", visual)):
+            if not read_view(fragment).summaries:
+                warnings.append(
+                    f"{name} view has no opening summary. Start it with <section data-role=\"summary\"> "
+                    "(or <!-- summary --> … <!-- /summary --> in Markdown)."
+                )
+    return warnings
 
 
 def write_page(target: Path, content: str) -> None:
@@ -692,6 +840,7 @@ def existing_review_payload(target: Path) -> dict:
 def render(
     source: Path, target: Path, title: str | None, lang: str = "auto",
     new_review: bool = False, review_id: str | None = None, applied: tuple[str, ...] = (),
+    originals: tuple[Path, ...] = (),
 ) -> dict:
     suffix = source.suffix.lower()
     if suffix not in (".md", ".markdown", ".txt", ".html", ".htm"):
@@ -754,7 +903,13 @@ def render(
         .replace(SLOT, data)
     )
     write_page(target, content)
-    return verify_output(target)
+    result = verify_output(target)
+    warnings = [] if plain else check_structure(rendered_text)
+    if originals:
+        warnings += check_lossless("".join(read_view(split_views(rendered_text)[0]).text), originals)
+    if warnings:
+        result["warnings"] = warnings
+    return result
 
 
 def main() -> None:
@@ -770,6 +925,8 @@ def main() -> None:
     parser.add_argument("--review-id", help="Review ID from the copied feedback")
     parser.add_argument("--applied", action="append", default=[], metavar="ANNOTATION_ID",
                         help="Remove one handled annotation from the review on refresh; repeat for multiple items")
+    parser.add_argument("--original", action="append", default=[], type=Path, metavar="SOURCE_MD",
+                        help="Original Markdown the Document view must keep verbatim (repeat for merged documents)")
     parser.add_argument("--title")
     parser.add_argument("--lang", choices=("auto", "en", "zh"), default="auto")
     parser.add_argument("--show-config", action="store_true")
@@ -896,7 +1053,7 @@ def main() -> None:
             target = unused_target(target)
         check = render(
             args.source, target, args.title, lang=args.lang, new_review=args.new,
-            review_id=args.review_id, applied=tuple(args.applied),
+            review_id=args.review_id, applied=tuple(args.applied), originals=tuple(args.original),
         )
         resolved = target.resolve()
         state_path = active_review_file(cfg, args.project)
@@ -909,7 +1066,7 @@ def main() -> None:
         parser.exit(1, "Render failed: " + str(exc) + "\n")
 
     result = {
-        "self_check": "OK",
+        "self_check": "WARN" if check.get("warnings") else "OK",
         **check,
         "output_path": str(resolved),
         "open_cmd": format_open_cmd(resolved),

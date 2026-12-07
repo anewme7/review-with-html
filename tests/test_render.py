@@ -342,6 +342,78 @@ class ReviewWithHtmlTest(unittest.TestCase):
         for token in ("d.sLocation", "d.sRegion", "d.sQuote", "d.sShotPath", "d.sElement", "d.sStyle", "d.sOpinion"):
             self.assertIn(token, summary)
 
+    def render_json(self, *args: str) -> dict:
+        res = self.run_render(*args)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return json.loads(res.stdout)
+
+    def test_markdown_summary_block_becomes_overview_section(self) -> None:
+        out = Path(self.tmp.name) / "summary.html"
+        info = self.render_json(str(EXAMPLES_DIR / "sample-proposal.zh-CN.md"), "-o", str(out))
+        self.assertEqual(info["self_check"], "OK", info.get("warnings"))
+        raw = out.read_text(encoding="utf-8")
+        payload = json.loads(raw.split('id="embedded-review">', 1)[1].split("</script>", 1)[0])
+        self.assertEqual(payload["text"].count('<section data-role="summary">'), 2)
+
+    def test_merged_parts_with_uneven_heading_levels_warn(self) -> None:
+        summary = '<section data-role="summary"><p>overview</p></section>'
+        uneven = (
+            f'<article data-view="document"><h1>T</h1>{summary}'
+            "<h2>上篇 · A</h2><h3>一、a</h3><p>x</p>"
+            "<h2>下篇 · B</h2><h2>B · 一、b</h2><p>y</p></article>"
+            f'<article data-view="visual"><h1>V</h1>{summary}<h2>1</h2></article>'
+        )
+        src = Path(self.tmp.name) / "uneven.html"
+        src.write_text(uneven, encoding="utf-8")
+        info = self.render_json(str(src), "-o", str(Path(self.tmp.name) / "uneven-out.html"))
+        self.assertEqual(info["self_check"], "WARN")
+        self.assertIn("B · 一、b", " ".join(info["warnings"]))
+
+        src.write_text(uneven.replace("<h2>B · 一、b</h2>", "<h3>B · 一、b</h3>"), encoding="utf-8")
+        info = self.render_json(str(src), "-o", str(Path(self.tmp.name) / "uneven-out.html"))
+        self.assertEqual(info["self_check"], "OK", info.get("warnings"))
+
+    def test_paired_draft_without_opening_summaries_warns(self) -> None:
+        src = Path(self.tmp.name) / "bare.md"
+        src.write_text("# T\n\n## A\n\ntext\n\n<!-- view:visual -->\n\n# V\n\n## B\n\nmore\n", encoding="utf-8")
+        info = self.render_json(str(src), "-o", str(Path(self.tmp.name) / "bare.html"))
+        self.assertEqual(info["self_check"], "WARN")
+        joined = " ".join(info["warnings"])
+        self.assertIn("Document view has no opening summary", joined)
+        self.assertIn("Visual view has no opening summary", joined)
+
+    def test_original_markdown_must_survive_in_document_view(self) -> None:
+        original = Path(self.tmp.name) / "original.md"
+        original.write_text(
+            "# Plan\n\nIntro line.\n\n- **Keep** item one\n- item `two`\n\n"
+            "| Col A | Col B |\n|---|---|\n| cell<br>one | cell two |\n\n```\nrun --fast\n```\n",
+            encoding="utf-8",
+        )
+        summary = '<section data-role="summary"><p>Short version only.</p></section>'
+        full = (
+            f'<article data-view="document"><h1>Plan</h1>{summary}<p>Intro line.</p>'
+            "<ul><li><strong>Keep</strong> item one</li><li>item <code>two</code></li></ul>"
+            "<table><tr><th>Col A</th><th>Col B</th></tr><tr><td>cell<br>one</td><td>cell two</td></tr></table>"
+            "<pre><code>run --fast</code></pre></article>"
+            f'<article data-view="visual"><h1>V</h1>{summary}</article>'
+        )
+        draft = Path(self.tmp.name) / "draft.html"
+        draft.write_text(full, encoding="utf-8")
+        out = Path(self.tmp.name) / "draft-out.html"
+        info = self.render_json(str(draft), "-o", str(out), "--original", str(original))
+        self.assertEqual(info["self_check"], "OK", info.get("warnings"))
+
+        draft.write_text(full.replace("<td>cell two</td>", "<td></td>"), encoding="utf-8")
+        info = self.render_json(str(draft), "-o", str(out), "--original", str(original))
+        self.assertEqual(info["self_check"], "WARN")
+        self.assertIn("missing 1 of", info["warnings"][0])
+        self.assertIn("cell two", info["warnings"][0])
+
+        # Text that only appears in the summary block does not count as kept.
+        draft.write_text(full.replace("<p>Intro line.</p>", "").replace("Short version only.", "Intro line."), encoding="utf-8")
+        info = self.render_json(str(draft), "-o", str(out), "--original", str(original))
+        self.assertIn("Intro line.", info["warnings"][0])
+
     def test_no_private_hostnames_or_usernames_in_public_repo(self) -> None:
         forbidden = ("henghappy", "kk233", "tailf0187d.ts.net", "AgentWork")
         for path in (
