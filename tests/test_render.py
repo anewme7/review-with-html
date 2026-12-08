@@ -414,6 +414,26 @@ class ReviewWithHtmlTest(unittest.TestCase):
         info = self.render_json(str(draft), "-o", str(out), "--original", str(original))
         self.assertIn("Intro line.", info["warnings"][0])
 
+    def test_build_page_returns_page_without_writing_and_keeps_safe_links(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("rwh_render_for_test", RENDER_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        text = mod.convert_markdown_source(
+            "# T\n\n[site](https://example.com/a?b=1&c=2) [doc](/docs/p/work/a.md) [rel](notes.md) [bad](javascript:alert(1))\n", None)
+        self.assertIn('<a href="https://example.com/a?b=1&amp;c=2">site</a>', text)
+        self.assertIn('<a href="/docs/p/work/a.md">doc</a>', text)
+        self.assertIn("<strong>rel</strong>", text)
+        self.assertNotIn('href="javascript', text)
+        before = set(self.home.rglob("*"))
+        page = mod.build_page(text, "T", "/abs/path/T.md", "zh", key="docs-fixed")
+        self.assertEqual(set(self.home.rglob("*")), before)
+        self.assertIn('"key": "docs-fixed"', page)
+        self.assertIn(mod.SIGNATURE, page[:1024])
+        workbench = (SKILL_DIR / "assets" / "workbench.html").read_text(encoding="utf-8")
+        self.assertIn("safeHref", workbench)
+        self.assertIn("d.sSource + config.fileName", workbench)
+
     def test_no_private_hostnames_or_usernames_in_public_repo(self) -> None:
         forbidden = ("henghappy", "kk233", "tailf0187d.ts.net", "AgentWork")
         for path in (

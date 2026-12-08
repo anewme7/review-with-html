@@ -246,6 +246,8 @@ button,textarea,select { font-family:inherit; } .icon-defs { position:absolute; 
 #workspace { min-height:calc(100vh - var(--bar)); margin-right:var(--rail); background:var(--reading-bg); }
 body.folded #workspace { margin-right:0; }
 #reading,body.folded #reading { margin:0 0 0 var(--nav); padding:46px var(--pad) 90px; }
+#reading a[href] { color:var(--accent); text-decoration:underline; text-underline-offset:3px; text-decoration-thickness:1px; }
+#reading a[href]:hover { text-decoration-thickness:2px; }
 :is(#manuscript,#preview) { max-width:740px; margin:auto; font-size:var(--body-size); line-height:1.85; overflow-wrap:anywhere; }
 :is(#manuscript,#preview) h1 { margin:3px 0 16px; font:650 var(--title-size)/1.2 var(--display); letter-spacing:-.035em; text-wrap:balance; }
 :is(#manuscript,#preview)[data-format=text] p { white-space:pre-wrap; }
@@ -576,7 +578,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       labels: { color: '文字颜色', 'background-color': '背景颜色', fill: '填充颜色', stroke: '线条颜色', opacity: '不透明度', 'font-family': '字体', 'font-size': '字号', 'font-weight': '字重' },
       fonts: [['system-ui', '系统字体'], ['sans-serif', '无衬线'], ['serif', '衬线'], ['monospace', '等宽']],
       summaryIntro: title => title ? '请按以下批注修改《' + title + '》，并逐条回复处理结果。' : '请按以下批注逐条修改方案，并逐条回复处理结果。',
-      sReviewId: '评审编号：', sAnnotationId: '批注编号：',
+      sReviewId: '评审编号：', sAnnotationId: '批注编号：', sSource: '源文件：',
       sLocation: '位置：', sRegion: '框选位置：',
       sViewport: vp => '（页面坐标，视口 ' + vp + '）', sQuote: '引用原文：', sShotPath: '截图本机绝对路径：',
       sElement: '元素：', sStyle: '样式：', sOpinion: '意见：',
@@ -618,7 +620,7 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
       labels: { color: 'Color', 'background-color': 'Background', fill: 'Fill', stroke: 'Stroke', opacity: 'Opacity', 'font-family': 'Font', 'font-size': 'Font size', 'font-weight': 'Weight' },
       fonts: [['system-ui', 'System UI'], ['sans-serif', 'Sans-serif'], ['serif', 'Serif'], ['monospace', 'Monospace']],
       summaryIntro: title => title ? 'Please revise "' + title + '" based on the annotations below and reply to each item.' : 'Please revise this draft based on the annotations below and reply to each item.',
-      sReviewId: 'Review ID: ', sAnnotationId: 'Annotation ID: ',
+      sReviewId: 'Review ID: ', sAnnotationId: 'Annotation ID: ', sSource: 'Source: ',
       sLocation: 'Section: ', sRegion: 'Region: ',
       sViewport: vp => ' (viewport ' + vp + ')', sQuote: 'Quote: ', sShotPath: 'Screenshot path: ',
       sElement: 'Element: ', sStyle: 'Style: ', sOpinion: 'Note: ',
@@ -1067,7 +1069,10 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
         continue;
       }
       if (skipped.has(tag) || node.hidden) continue;
-      const el = document.createElement(allowed.has(tag) ? tag : 'span');
+      const href = tag === 'a' ? (node.getAttribute('href') || '').trim() : '';
+      const safeHref = /^https?:\/\//i.test(href) || (href.startsWith('/') && !href.startsWith('//'));
+      const el = document.createElement(allowed.has(tag) || safeHref ? tag : 'span');
+      if (safeHref) { el.href = href; el.target = '_blank'; el.rel = 'noopener'; }
       if (tag === 'section' && node.getAttribute('data-role') === 'summary') el.dataset.role = 'summary';
       if (tag==='td' || tag==='th') {
         el.colSpan=node.colSpan || 1; el.rowSpan=node.rowSpan || 1;
@@ -1838,7 +1843,8 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
   function summaryText() {
     if (!notes.length) return '';
     const d = i18n();
-    const intro = d.summaryIntro(config.title) + (config.reviewId ? '\n' + d.sReviewId + config.reviewId : '');
+    const intro = d.summaryIntro(config.title) + (config.reviewId ? '\n' + d.sReviewId + config.reviewId : '')
+      + (/[\\/]/.test(config.fileName || '') ? '\n' + d.sSource + config.fileName : '');
     return [intro, ...notes.map((n, i) => {
       const lines = [(i+1) + '. ' + d.sLocation + n.location];
       if (n.area) lines.push(d.sRegion + n.area + (n.viewport ? d.sViewport(n.viewport) : ''));

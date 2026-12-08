@@ -233,8 +233,8 @@ def format_inline_md(text: str, base_dir: Path | None = None) -> str:
     def repl_link(m: re.Match) -> str:
         label = m.group(1)
         url = (m.group(2) or m.group(3) or "").strip()
-        if url.startswith(("http://", "https://")) and label != url:
-            return stash(f"<strong>{label}</strong> (<code>{url}</code>)")
+        if url.startswith(("http://", "https://")) or (url.startswith("/") and not url.startswith("//")):
+            return stash(f'<a href="{url}">{label}</a>')
         return stash(f"<strong>{label}</strong>")
 
     s = re.sub(r"\[([^\]]+)\]\((?:&lt;([^&]+?)&gt;|([^)\s]+))\)", repl_link, s)
@@ -837,6 +837,35 @@ def existing_review_payload(target: Path) -> dict:
         return {}
 
 
+def build_page(
+    rendered_text: str, title: str, file_name: str, lang: str, plain: bool = False,
+    key: str | None = None, applied_ids: "set[str] | tuple[str, ...]" = (),
+) -> str:
+    """Return the complete review page for already-converted content, without writing any file."""
+    payload = {
+        "key": key or "embedded-" + uuid.uuid4().hex,
+        "renderId": "render-" + uuid.uuid4().hex,
+        "title": title,
+        "fileName": file_name,
+        "text": rendered_text,
+        "plain": plain,
+        "lang": lang,
+    }
+    if applied_ids:
+        payload["appliedAnnotationIds"] = sorted(applied_ids)
+    data = json.dumps(payload, ensure_ascii=False).replace("<", r"\u003c")
+    template = TEMPLATE.read_text(encoding="utf-8")
+    if template.count(SLOT) != 1:
+        raise ValueError("Workbench template is missing payload slot.")
+    html_lang = "zh-CN" if lang == "zh" else "en"
+    return (
+        template
+        .replace('<html lang="zh-CN"', f'<html lang="{html_lang}"', 1)
+        .replace("<head>", "<head>\n  " + SIGNATURE, 1)
+        .replace(SLOT, data)
+    )
+
+
 def render(
     source: Path, target: Path, title: str | None, lang: str = "auto",
     new_review: bool = False, review_id: str | None = None, applied: tuple[str, ...] = (),
@@ -880,28 +909,8 @@ def render(
     if isinstance(previous_ids, list):
         confirmed.update(item for item in previous_ids if isinstance(item, str) and ANNOTATION_ID_RE.fullmatch(item))
     confirmed.update(applied)
-    payload = {
-        "key": review_key or "embedded-" + uuid.uuid4().hex,
-        "renderId": "render-" + uuid.uuid4().hex,
-        "title": resolved_title,
-        "fileName": source.name,
-        "text": rendered_text,
-        "plain": plain,
-        "lang": resolved_lang,
-    }
-    if confirmed:
-        payload["appliedAnnotationIds"] = sorted(confirmed)
-    data = json.dumps(payload, ensure_ascii=False).replace("<", r"\u003c")
-    template = TEMPLATE.read_text(encoding="utf-8")
-    if template.count(SLOT) != 1:
-        raise ValueError("Workbench template is missing payload slot.")
-    html_lang = "zh-CN" if resolved_lang == "zh" else "en"
-    content = (
-        template
-        .replace('<html lang="zh-CN"', f'<html lang="{html_lang}"', 1)
-        .replace("<head>", "<head>\n  " + SIGNATURE, 1)
-        .replace(SLOT, data)
-    )
+    content = build_page(rendered_text, resolved_title, source.name, resolved_lang, plain=plain,
+                         key=review_key, applied_ids=confirmed)
     write_page(target, content)
     result = verify_output(target)
     warnings = [] if plain else check_structure(rendered_text)
