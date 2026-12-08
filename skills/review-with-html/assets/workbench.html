@@ -1832,7 +1832,9 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
     wrap.id = 'figure-' + (i + 1);
     const svg = wrap.querySelector('svg');
     const img = wrap.querySelector('img');
-    const label = svg?.getAttribute('aria-label')
+    const svgName = svg && (svg.getAttribute('aria-label') || svg.querySelector(':scope > title')?.textContent.trim()
+      || wrap.closest('figure')?.querySelector(':scope > figcaption')?.textContent.trim());
+    const label = svgName
       || (img ? ((img.getAttribute('alt') || i18n().imageDefault) + (img.getAttribute('data-source') ? ' (' + img.getAttribute('data-source') + ')' : '')) : i18n().figureDefault(i + 1));
     const row = make('div', 'diagram-tools');
     const btn = make('button', 'figure-note', i18n().figureNote);

@@ -31,11 +31,20 @@ Run `python3 "<skill-dir>/scripts/render.py" --show-config --project "<project-n
 - **Hard rule — the Document view is lossless**: Apart from that summary block, keep every paragraph, list item, table row and column, and code block of the source `.md` / draft. Only convert it to HTML and align heading levels. Never shorten, summarize, or drop tables in the Document view. Put every other condensed summary and diagram in the Visual view.
 - **Hard rule — merged documents share one heading depth**: Give each part (上篇 / 下篇 / Part 1 …) an `<h2>` and every section inside any part an `<h3>`, demoting deeper levels to match. The outline shows `<h2>` and `<h3>`, so every part gets the same two-level outline.
 
-Prefer a `diagram` fence in the Visual view (HTML: `<pre data-diagram>`). Choose the takeaways and relationships yourself. Use a flow for ordered steps and a numbered grid for parallel pillars. Each `|` starts a status or detail. Between groups, `link N | Label` joins flow card N (from 1) to the next group. Use hand-drawn SVG for other shapes.
+Draw only what a sentence or table cannot say as well, in the cheapest form that fits:
+
+| Content | Use |
+|---|---|
+| Ordered stages, phases, releases | `flow` |
+| Parallel pillars, options, modes | numbered `grid` |
+| Values across rows and columns | Markdown table |
+| Hub and spokes, branches, UI wireframes | hand-drawn `<svg>`, first child `<title>` |
+
+Write `flow`/`grid` as a `diagram` fence in the Visual view (HTML: `<pre data-diagram>`); `mermaid` is not drawn. Choose the takeaways yourself. Each `|` starts a status or detail. `link N | Label` joins flow card N (from 1) to the next group. Mark the current step or the key decision with `*` (at most 2 cards). Above 9 cards, split into an overview and a detail diagram.
 
 ```diagram
 flow Release | Pilot ready
-- Trial | Test with 5 readers
+- *Trial | Test with 5 readers
 - Ship | Roll out | Measure retention
 link 2 | Release depends on these checks
 grid Checks | Before launch

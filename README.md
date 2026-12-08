@@ -83,7 +83,7 @@ Choose the decisions, dependencies and takeaways as the author. For a sequence o
 
 ```diagram
 flow Release | Pilot ready
-- Trial | Test with 5 readers
+- *Trial | Test with 5 readers
 - Ship | Roll out | Measure retention
 link 2 | Release depends on these checks
 grid Checks | Before launch
@@ -92,7 +92,9 @@ grid Checks | Before launch
 caption From pilot to release
 ```
 
-Group headers accept an optional status after `|`. Each `-` adds a card. Separate detail lines with `|`. A `link` after a flow picks its 1-based card number and points to the next group. End with an optional caption. HTML drafts use the same lines inside `<pre data-diagram>…</pre>` (escape literal HTML characters). A malformed block stays visible as code and produces a warning.
+Group headers accept an optional status after `|`. Each `-` adds a card. Separate detail lines with `|`. A `link` after a flow picks its 1-based card number and points to the next group. End with an optional caption. HTML drafts use the same lines inside `<pre data-diagram>…</pre>` (escape literal HTML characters). Start a card with `*` to mark the current step or key decision (at most 2). Above 9 cards the renderer suggests splitting into an overview and a detail diagram. A malformed block stays visible as code and produces a warning. `mermaid` blocks are not drawn offline; the self-check asks for a rewrite.
+
+The render result lists `diagrams`: how many were generated and the names of hand-drawn SVGs. Give each hand-drawn SVG a `<title>` first child (or a `<figcaption>`) so figure comments name it; unnamed ones produce a warning. A shape that keeps being hand-drawn is a candidate for the next block type.
 
 ## Configuration & Optional Remote Preview
 

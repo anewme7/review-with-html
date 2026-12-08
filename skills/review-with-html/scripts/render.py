@@ -261,6 +261,7 @@ def split_table_row(line: str) -> list[str]:
 
 
 # All coordinates are local to one SVG. Authors supply the order and meaning.
+MAX_DIAGRAM_CARDS = 9
 DIAGRAM_COLORS = (("#0f4c81", "#eaf2fa"), ("#166534", "#ecfdf3"),
                   ("#bf4520", "#fdf0eb"), ("#0f766e", "#f0fdfa"))
 
@@ -306,6 +307,7 @@ class DiagramGroup:
         self.title = title
         self.status = status
         self.cards = []
+        self.focal = set()
         self.link = None
 
 
@@ -336,6 +338,11 @@ def parse_diagram(source):
             else:
                 groups.append(DiagramGroup(op, fields[0], fields[1] if len(fields) == 2 else ""))
         elif op == "-" and group and group.link is None:
+            if fields[0].startswith("*"):
+                fields[0] = fields[0].lstrip("* ")
+                if not fields[0]:
+                    error = "put the card title after '*', as in '- *Title | Detail'"
+                group.focal.add(len(group.cards))
             group.cards.append(fields)
         elif op == "link":
             if not group or group.kind != "flow" or group.link is not None:
@@ -366,6 +373,13 @@ def draw_diagram(source: str, warnings: list[str]) -> str:
         first = next((line.strip() for line in source.splitlines() if line.strip()), "")
         warnings.append(f"Diagram ({first[:60]}), {exc}")
         return f"<pre><code>{html.escape(source)}</code></pre>"
+    name = (caption or groups[0].title)[:60]
+    focal = sum(len(g.focal) for g in groups)
+    cards = sum(len(g.cards) for g in groups)
+    if focal > 2:
+        warnings.append(f"Diagram ({name}), {focal} cards are marked '*'; mark at most 2 so the focus stays clear")
+    if cards > MAX_DIAGRAM_CARDS:
+        warnings.append(f"Diagram ({name}), {cards} cards; above {MAX_DIAGRAM_CARDS}, split it into an overview diagram and a detail diagram")
 
     columns = max(len(g.cards) if g.kind == "flow" else min(5, len(g.cards)) for g in groups)
     width = max(320, columns * 216, min(3, columns) * 300)
@@ -411,7 +425,7 @@ def draw_diagram(source: str, warnings: list[str]) -> str:
             for j, (heads, notes) in enumerate(row):
                 x = 30 + j * (card_width + gap)
                 center = x + card_width / 2
-                emphasis = group.link is not None and j == group.link[0]
+                emphasis = (group.link is not None and start + j == group.link[0]) or start + j in group.focal
                 palette_index = j % 4 if flow else (1, 2, 0, 3, 1)[j]
                 color, soft = DIAGRAM_COLORS[2 if emphasis else palette_index]
                 fill = soft if flow and (j or emphasis) else "#ffffff"
@@ -451,6 +465,10 @@ def draw_diagram(source: str, warnings: list[str]) -> str:
     return '<figure>' + svg + (f'<figcaption>{html.escape(caption)}</figcaption>' if caption else '') + '</figure>'
 
 
+MERMAID_WARNING = ("Visual view {where}: mermaid is not drawn offline and shows as code. "
+                   "Rewrite it as a diagram fence (flow/grid), a table, or inline <svg>.")
+
+
 class HTMLDiagrams(HTMLParser):
     """Splice only explicit diagrams in a visual article, preserving all other source bytes."""
     def __init__(self, source, warnings):
@@ -471,6 +489,8 @@ class HTMLDiagrams(HTMLParser):
         attrs = dict(attrs)
         if tag == "article":
             self.views.append(attrs.get("data-view", self.views[-1] if self.views else None))
+        elif self.views and self.views[-1] == "visual" and "mermaid" in re.split(r"[\s-]+", attrs.get("class") or ""):
+            self.warnings.append(MERMAID_WARNING.format(where=f"line {self.getpos()[0]}"))
         elif tag == "pre" and self.views and self.views[-1] == "visual" and "data-diagram" in attrs:
             self.start = self.position()
             self.content = self.start + len(self.get_starttag_text())
@@ -546,6 +566,8 @@ def markdown_to_html(md_text: str, base_dir: Path | None = None, *, diagram_warn
             closed = i < n
             i += int(closed)
             code = "\n".join(code_lines)
+            if diagram_warnings is not None and stripped[len(fence):].strip().lower() == "mermaid":
+                diagram_warnings.append(MERMAID_WARNING.format(where=f"Markdown line {opening}"))
             if diagram and closed:
                 out.append(draw_diagram(code, diagram_warnings))
             else:
@@ -758,6 +780,21 @@ def check_lossless(document_text: str, originals: tuple[Path, ...]) -> list[str]
     return warnings
 
 
+def hand_drawn_svgs(fragment: str) -> list[tuple[int, str]]:
+    """Visual-view SVGs not generated from a diagram fence, with the name a reviewer will see."""
+    found = []
+    for m in re.finditer(r"<svg\b([^>]*)>(.*?)</svg>(.*?)(?=<svg\b|$)", fragment, re.S | re.I):
+        if "data-diagram" in m[1]:
+            continue
+        label = re.search(r'aria-label="([^"]*)"', m[1])
+        title = re.search(r"^\s*<title[^>]*>(.*?)</title>", m[2], re.S)
+        caption = re.search(r"^(?:(?!<figure\b).)*?<figcaption[^>]*>(.*?)</figcaption>", m[3], re.S)
+        names = (" ".join(html.unescape(re.sub(r"<[^>]+>", "", x[1])).split()) for x in (label, title, caption) if x)
+        name = next((n for n in names if n), "")
+        found.append((m.start(), name))
+    return found
+
+
 def check_structure(rendered: str) -> list[str]:
     warnings: list[str] = []
     document, visual = split_views(rendered)
@@ -776,6 +813,12 @@ def check_structure(rendered: str) -> list[str]:
             "Use h2 only for each part and h3 for its sections so every part gets the same outline depth."
         )
     if visual is not None:
+        unnamed = [i for i, (_, name) in enumerate(hand_drawn_svgs(visual), 1) if not name]
+        if unnamed:
+            warnings.append(
+                f"Hand-drawn SVG {', '.join(map(str, unnamed))} in the Visual view has no name. Add <title> as its "
+                "first child (or a <figcaption>) so figure comments say which diagram they mean."
+            )
         for name, fragment in (("Document", document), ("Visual", visual)):
             if not read_view(fragment).summaries:
                 warnings.append(
@@ -1167,6 +1210,11 @@ def render(
     result = verify_output(target)
     if not plain:
         warnings.extend(check_structure(rendered_text))
+        visual = split_views(rendered_text)[1]
+        if visual is not None:
+            hand = hand_drawn_svgs(visual)
+            result["diagrams"] = {"generated": visual.count("data-diagram=\"\""),
+                                  "hand_drawn": [name or "(unnamed)" for _, name in hand]}
     if originals:
         warnings += check_lossless("".join(read_view(split_views(rendered_text)[0]).text), originals)
     if warnings:

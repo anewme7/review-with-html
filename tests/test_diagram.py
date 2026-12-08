@@ -95,7 +95,7 @@ class DiagramTest(unittest.TestCase):
     def test_html_conversion_preserves_document_and_neighboring_art(self):
         literal = '<pre data-diagram>- Keep &amp; show source</pre>'
         doc = '<article data-view="document">\n<section data-role="summary">Read</section>'+literal+'</article>'
-        art = '<svg viewBox="0 0 20 10"><rect width="5" height="2"/></svg>'
+        art = '<svg viewBox="0 0 20 10"><title>Hub</title><rect width="5" height="2"/></svg>'
         draft = (doc + '<article data-view="visual"><section data-role="summary">\n'
                  + '<PRE class="draft" DATA-DIAGRAM>flow A &amp; B\n- &lt;safe&gt;</PRE></section>'
                  + '<!-- <pre data-diagram>ignored</pre> -->' + art + '</article>')
@@ -107,9 +107,49 @@ class DiagramTest(unittest.TestCase):
             self.assertFalse(info.get("warnings"), info)
             self.assertTrue(output.startswith(doc))
             self.assertEqual(info["svg_count"], 2)
+            self.assertEqual(info["diagrams"], {"generated": 1, "hand_drawn": ["Hub"]})
             for token in (art, "A &amp; B", "&lt;safe&gt;", "<!-- <pre data-diagram>ignored</pre> -->"):
                 self.assertIn(token, output)
             src.write_text(draft.replace("flow A &amp; B", "oops"))
             self.assertIn("unexpected", render.render(src, out, None)["warnings"][0])
             src.write_text(draft.replace("safe&gt;</PRE>", "safe&gt;"))
             self.assertIn("missing </pre>", render.render(src, out, None)["warnings"][0])
+
+
+class DiagramGuidanceTest(unittest.TestCase):
+    def test_star_marks_focal_card(self):
+        warnings = []
+        svg = ET.fromstring(render.draw_diagram("flow Road\n- Past\n- *Now | G8\n- Next", warnings)).find("{*}svg")
+        self.assertFalse(warnings)
+        cards = svg.findall("{*}rect")[2:]
+        widths = [c.get("stroke-width") for c in cards]
+        self.assertEqual(widths, ["1.4", "2.6", "1.4"])
+        self.assertEqual(cards[1].get("stroke"), "#bf4520")
+        self.assertIn("Now", [t.text for t in svg.findall("{*}text")])
+        self.assertNotIn("*Now", [t.text for t in svg.findall("{*}text")])
+
+    def test_focal_and_size_budgets_warn_but_still_draw(self):
+        warnings = []
+        out = render.draw_diagram("grid Many\n" + "\n".join(f"- *Item {i}" for i in range(10)), warnings)
+        self.assertIn("<svg", out)
+        self.assertTrue(any("at most 2" in w for w in warnings), warnings)
+        self.assertTrue(any("split it into an overview" in w for w in warnings), warnings)
+        warnings = []
+        render.draw_diagram("flow Only star\n- *", warnings)
+        self.assertIn("after '*'", warnings[0])
+
+    def test_mermaid_in_visual_view_warns(self):
+        md = "Doc\n\n```mermaid\ngraph LR; A-->B\n```\n<!-- view:visual -->\n```mermaid\ngraph LR; A-->B\n```\n"
+        warnings = []
+        doc, vis = render.split_views(render.convert_markdown_source(md, warnings=warnings))
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("mermaid", warnings[0])
+        self.assertIn("graph LR", doc)
+        warnings = []
+        render.HTMLDiagrams('<article data-view="visual"><pre class="mermaid">graph</pre></article>', warnings).convert()
+        self.assertIn("mermaid", warnings[0])
+
+    def test_hand_drawn_names(self):
+        frag = ('<svg aria-label="A"></svg><figure><svg><rect/></svg><figcaption>B cap</figcaption></figure>'
+                '<svg><title>C</title></svg><svg><rect/></svg><svg data-diagram=""></svg>')
+        self.assertEqual([n for _, n in render.hand_drawn_svgs(frag)], ["A", "B cap", "C", ""])
