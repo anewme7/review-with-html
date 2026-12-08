@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import uuid
 from urllib.parse import quote, unquote
 from urllib.request import urlopen
@@ -259,7 +260,244 @@ def split_table_row(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
-def markdown_to_html(md_text: str, base_dir: Path | None = None) -> str:
+# All coordinates are local to one SVG. Authors supply the order and meaning.
+DIAGRAM_COLORS = (("#0f4c81", "#eaf2fa"), ("#166534", "#ecfdf3"),
+                  ("#bf4520", "#fdf0eb"), ("#0f766e", "#f0fdfa"))
+
+
+def glyph_em(char: str) -> float:
+    if unicodedata.combining(char) or unicodedata.category(char) == "Cf":
+        return 0
+    if unicodedata.east_asian_width(char) in ("W", "F"):
+        return 1
+    if char in " ilI.,'!:;|":
+        return .36
+    if char in "MW@%&mw" or ord(char) > 127:
+        return 1
+    return .77 if char.isupper() else .64
+
+
+def diagram_lines(value: str, width: float, size: int) -> list[str]:
+    """Use conservative advances and allow an unbroken word to split if necessary."""
+    lines = []
+    line = ""
+    used = 0.
+    for word in re.findall(r"[A-Za-z0-9_]+(?:[./:-][A-Za-z0-9_]+)*%?|.", value):
+        advance = sum(glyph_em(char) for char in word) * size
+        if line and used + advance > width:
+            lines.append(line.rstrip())
+            line, used = "", 0.
+        for char in word:
+            step = glyph_em(char) * size
+            if line and used + step > width:
+                lines.append(line.rstrip())
+                line, used = "", 0.
+            if line or not char.isspace():
+                line += char
+                used += step
+    if line:
+        lines.append(line.rstrip())
+    return lines or [""]
+
+
+class DiagramGroup:
+    def __init__(self, kind, title, status):
+        self.kind = kind
+        self.title = title
+        self.status = status
+        self.cards = []
+        self.link = None
+
+
+def parse_diagram(source):
+    groups = []
+    caption = ""
+    number = 0
+    for number, raw in enumerate(source.splitlines(), 1):
+        if not raw.strip():
+            continue
+        parts = raw.strip().split(None, 1)
+        op = parts[0]
+        value = parts[1].strip() if len(parts) == 2 else ""
+        fields = [field.strip() for field in value.split("|")]
+        group = groups[-1] if groups else None
+        error = ""
+        if caption:
+            error = "caption must be the last line"
+        elif op not in ("flow", "grid", "-", "link", "caption"):
+            error = f"unexpected command '{op}'; use flow, grid, -, link or caption"
+        elif not all(fields):
+            error = "supply text after the keyword and on both sides of each |"
+        elif op in ("flow", "grid"):
+            if group and not group.cards:
+                error = "previous group has no cards (add a '- Title' line)"
+            elif len(fields) > 2:
+                error = "expected 'flow Title | Status' or 'grid Title | Status'"
+            else:
+                groups.append(DiagramGroup(op, fields[0], fields[1] if len(fields) == 2 else ""))
+        elif op == "-" and group and group.link is None:
+            group.cards.append(fields)
+        elif op == "link":
+            if not group or group.kind != "flow" or group.link is not None:
+                error = "put one link after the last card of a flow, before the next group"
+            elif len(fields) != 2 or not re.fullmatch(r"[1-9][0-9]{0,8}", fields[0]):
+                error = "expected 'link N | Label' (cards count from 1)"
+            elif int(fields[0]) > len(group.cards):
+                error = f"card {fields[0]} does not exist in flow '{group.title}'"
+            else:
+                group.link = (int(fields[0]) - 1, fields[1])
+        elif op == "caption" and group:
+            caption = value
+        else:
+            error = f"unexpected '{op}'; use flow/grid, then '- Title | Detail', link or caption"
+        if error:
+            raise ValueError(f"line {number}: {error}")
+    if not groups or not groups[-1].cards:
+        raise ValueError(f"line {number}: each diagram needs a group with at least one card")
+    if groups[-1].link:
+        raise ValueError(f"line {number}: link needs a following flow or grid group")
+    return groups, caption
+
+
+def draw_diagram(source: str, warnings: list[str]) -> str:
+    try:
+        groups, caption = parse_diagram(source)
+    except ValueError as exc:
+        first = next((line.strip() for line in source.splitlines() if line.strip()), "")
+        warnings.append(f"Diagram ({first[:60]}), {exc}")
+        return f"<pre><code>{html.escape(source)}</code></pre>"
+
+    columns = max(len(g.cards) if g.kind == "flow" else min(5, len(g.cards)) for g in groups)
+    width = max(320, columns * 216, min(3, columns) * 300)
+    body = []
+    ink, muted = "#1e2430", "#525d70"
+
+    def rect(x, y, w, h, radius, fill, stroke, border=1.4):
+        return (f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" rx="{radius}" '
+                f'fill="{fill}" stroke="{stroke}" stroke-width="{border}"/>')
+
+    def text(lines, x, baseline, size, color, anchor="middle", bold=False):
+        for i, line in enumerate(lines):
+            body.append(f'<text x="{x:g}" y="{baseline + i * (size + 5):g}" font-size="{size}" '
+                        f'fill="{color}" text-anchor="{anchor}" font-weight="{700 if bold else 400}">'
+                        f'{html.escape(line)}</text>')
+
+    y = 14
+    for index, group in enumerate(groups):
+        flow = group.kind == "flow"
+        edge, tint = DIAGRAM_COLORS[0 if flow else 2]
+        top = y
+        layer = len(body)
+        title_width = (width - 75) * .62 if group.status else width - 64
+        title = diagram_lines(group.title, title_width, 16)
+        status = diagram_lines(group.status, width - 78 - title_width, 13) if group.status else []
+        text(title, 30, y + 25, 16, edge, "start", True)
+        text(status, width - 30, y + 24, 13, muted, "end", True)
+        y += max(len(title) * 21, len(status) * 18) + 17
+
+        cols = len(group.cards) if flow else min(5, len(group.cards))
+        gap = 30 if flow else 10
+        card_width = (width - 60 - (cols - 1) * gap) / cols
+        for start in range(0, len(group.cards), cols):
+            row = []
+            for j, (heading, *details) in enumerate(group.cards[start:start + cols]):
+                n = start + j + 1
+                if not flow:
+                    heading = (chr(0x245F + n) if n <= 20 else str(n) + ".") + " " + heading
+                heads = diagram_lines(heading, card_width - 20, 15)
+                notes = [s for detail in details for s in diagram_lines(detail, card_width - 20, 14)]
+                row.append((heads, notes))
+            height = max(19 + len(h) * 20 + len(d) * 19 for h, d in row)
+            for j, (heads, notes) in enumerate(row):
+                x = 30 + j * (card_width + gap)
+                center = x + card_width / 2
+                emphasis = group.link is not None and j == group.link[0]
+                palette_index = j % 4 if flow else (1, 2, 0, 3, 1)[j]
+                color, soft = DIAGRAM_COLORS[2 if emphasis else palette_index]
+                fill = soft if flow and (j or emphasis) else "#ffffff"
+                body.append(rect(x, y, card_width, height, 9, fill, color, 2.6 if emphasis else 1.4))
+                text(heads, center, y + 23, 15, color if j or not flow else ink, bold=True)
+                # Short subtitles mirror the heading. Longer lists share a reading edge.
+                align_left = len(notes) > 3
+                text(notes, x + 10 if align_left else center, y + 23 + len(heads) * 20,
+                     14, color if emphasis else muted, "start" if align_left else "middle", emphasis)
+                if flow and j + 1 < cols:
+                    a, b, mid = x + card_width + 2, x + card_width + gap - 2, y + height / 2
+                    body.append(f'<path d="M{a:g} {mid:g} H{b-7:g}" stroke="{edge}" stroke-width="2"/>')
+                    body.append(f'<path d="M{b-9:g} {mid-4:g} l9 4 -9 4z" fill="{edge}"/>')
+            y += height + 10
+        y += 3
+        body.insert(layer, rect(14, top, width - 28, y - top, 13, tint, edge))
+        if group.link:
+            card, label = group.link
+            red, pale = DIAGRAM_COLORS[2]
+            stem = 30 + card * (card_width + gap) + card_width / 2
+            lines = diagram_lines(label, width - 100, 14)
+            label_w = min(width - 64, max(sum(glyph_em(c) for c in s) * 14 for s in lines) + 32)
+            left = max(32, min(width - 32 - label_w, stem - label_w / 2))
+            label_h = 12 + len(lines) * 19
+            end = y + label_h + 28
+            body.append(f'<path d="M{stem:g} {y-13:g} V{end-6:g}" stroke="{red}" stroke-width="2.5"/>')
+            body.append(rect(left, y + 6, label_w, label_h, 12, pale, red))
+            text(lines, left + label_w / 2, y + 26, 14, red, bold=True)
+            body.append(f'<path d="M{stem-5:g} {end-10:g} l5 10 5 -10z" fill="{red}"/>')
+            y = end
+        else:
+            y += 14
+    label = html.escape(caption or groups[0].title, quote=True)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" data-diagram="" viewBox="0 0 {width} {y}" '
+           f'width="{width}" font-family="sans-serif" role="img" aria-label="{label}">' +
+           rect(1, 1, width-2, y-2, 14, "#ffffff", "#d9e2ec") + "".join(body) + '</svg>')
+    return '<figure>' + svg + (f'<figcaption>{html.escape(caption)}</figcaption>' if caption else '') + '</figure>'
+
+
+class HTMLDiagrams(HTMLParser):
+    """Splice only explicit diagrams in a visual article, preserving all other source bytes."""
+    def __init__(self, source, warnings):
+        super().__init__(convert_charrefs=False)
+        self.source = source
+        self.warnings = warnings
+        self.lines = [0] + [m.end() for m in re.finditer("\n", source)]
+        self.views = []
+        self.start = None
+        self.last = 0
+        self.parts = []
+
+    def position(self):
+        line, col = self.getpos()
+        return self.lines[line - 1] + col
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "article":
+            self.views.append(attrs.get("data-view", self.views[-1] if self.views else None))
+        elif tag == "pre" and self.views and self.views[-1] == "visual" and "data-diagram" in attrs:
+            self.start = self.position()
+            self.content = self.start + len(self.get_starttag_text())
+
+    def handle_endtag(self, tag):
+        if tag == "pre" and self.start is not None:
+            self.parts.extend([self.source[self.last:self.start],
+                               draw_diagram(html.unescape(self.source[self.content:self.position()]), self.warnings)])
+            self.last = self.source.index(">", self.position()) + 1
+            self.start = None
+        elif tag == "article" and self.views:
+            self.check_closed()
+            self.views.pop()
+
+    def check_closed(self):
+        if self.start is not None:
+            self.warnings.append("Diagram: missing </pre> in visual article")
+            self.start = None
+
+    def convert(self):
+        self.feed(self.source)
+        self.close()
+        self.check_closed()
+        return "".join(self.parts) + self.source[self.last:]
+
+
+def markdown_to_html(md_text: str, base_dir: Path | None = None, *, diagram_warnings=None) -> str:
     """Zero-dependency Markdown to semantic HTML converter compatible with workbench.html."""
     lines = md_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     out: list[str] = []
@@ -295,14 +533,25 @@ def markdown_to_html(md_text: str, base_dir: Path | None = None) -> str:
             continue
 
         if stripped.startswith("```"):
+            fence = re.match(r"`+", stripped)[0]
+            diagram = stripped[len(fence):].strip() == "diagram" and diagram_warnings is not None
+            # Preserve the original code-block conversion in the Document view.
+            closing = re.compile(r"```").match if diagram_warnings is None else re.compile(fence + r"`*").fullmatch
+            opening = i + 1
             code_lines: list[str] = []
             i += 1
-            while i < n and not lines[i].strip().startswith("```"):
+            while i < n and not closing(lines[i].strip()):
                 code_lines.append(lines[i])
                 i += 1
-            if i < n:
-                i += 1
-            out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
+            closed = i < n
+            i += int(closed)
+            code = "\n".join(code_lines)
+            if diagram and closed:
+                out.append(draw_diagram(code, diagram_warnings))
+            else:
+                if diagram:
+                    diagram_warnings.append(f"Diagram: missing closing fence for Markdown line {opening} in Visual view")
+                out.append(f"<pre><code>{html.escape(code)}</code></pre>")
             continue
 
         hm = re.match(r"^(#{1,6})\s+(.*)$", line)
@@ -398,11 +647,11 @@ def markdown_to_html(md_text: str, base_dir: Path | None = None) -> str:
     return "\n".join(out)
 
 
-def convert_markdown_source(md_text: str, base_dir: Path | None = None) -> str:
+def convert_markdown_source(md_text: str, base_dir: Path | None = None, *, warnings=None) -> str:
     parts = VISUAL_SPLIT_RE.split(md_text, maxsplit=1)
     if len(parts) == 2:
         doc_html = markdown_to_html(parts[0], base_dir)
-        vis_html = markdown_to_html(parts[1], base_dir)
+        vis_html = markdown_to_html(parts[1], base_dir, diagram_warnings=warnings if warnings is not None else [])
         return (
             f'<article data-view="document">\n{doc_html}\n</article>\n'
             f'<article data-view="visual">\n{vis_html}\n</article>\n'
@@ -884,10 +1133,13 @@ def render(
     if SIGNATURE in raw_text[:1024]:
         raise ValueError("Input is already a generated review page; pass the source draft instead.")
 
+    warnings = []
     if suffix in (".md", ".markdown"):
-        rendered_text = convert_markdown_source(raw_text, source.parent)
+        rendered_text = convert_markdown_source(raw_text, source.parent, warnings=warnings)
         plain = False
     elif suffix in (".html", ".htm"):
+        if "data-diagram" in raw_text.lower():
+            raw_text = HTMLDiagrams(raw_text, warnings).convert()
         rendered_text = inline_html_images(raw_text, source.parent)
         plain = False
     else:
@@ -913,7 +1165,8 @@ def render(
                          key=review_key, applied_ids=confirmed)
     write_page(target, content)
     result = verify_output(target)
-    warnings = [] if plain else check_structure(rendered_text)
+    if not plain:
+        warnings.extend(check_structure(rendered_text))
     if originals:
         warnings += check_lossless("".join(read_view(split_views(rendered_text)[0]).text), originals)
     if warnings:

@@ -77,6 +77,23 @@ A few sentences that sum up the whole document.
 
 You can also pass paired `.html` drafts (`<article data-view="document">` + `<article data-view="visual">`) with inline `<svg>` diagrams, or plain `.txt` files. The `<!-- summary -->` block (`<section data-role="summary">` in HTML) opens each view as the overview. Pass `--original <file.md>` to check that the Document view kept every line of the source; `self_check` turns `WARN` and lists anything missing. Hover an annotation in the page to read it; click it to find it in the list.
 
+### Draw the visual overview
+
+Choose the decisions, dependencies and takeaways as the author. For a sequence or parallel comparison, write one standalone block in the Visual view. The renderer draws it as an offline SVG with a figure annotation button. Use hand-drawn SVG for spatial layouts and interaction networks.
+
+```diagram
+flow Release | Pilot ready
+- Trial | Test with 5 readers
+- Ship | Roll out | Measure retention
+link 2 | Release depends on these checks
+grid Checks | Before launch
+- Usability | Finish unaided
+- Reliability | Recover offline
+caption From pilot to release
+```
+
+Group headers accept an optional status after `|`. Each `-` adds a card. Separate detail lines with `|`. A `link` after a flow picks its 1-based card number and points to the next group. End with an optional caption. HTML drafts use the same lines inside `<pre data-diagram>…</pre>` (escape literal HTML characters). A malformed block stays visible as code and produces a warning.
+
 ## Configuration & Optional Remote Preview
 
 By default, review pages are written to `~/review-with-html/<project>/` so your project repositories stay clean. No background server starts automatically. When a preview port is configured, the persistent server binds only to `127.0.0.1` and serves only generated review HTML, not source drafts, state files, or directory listings; a private reverse proxy such as Tailscale Serve separately controls tailnet access.

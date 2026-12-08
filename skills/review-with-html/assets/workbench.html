@@ -338,6 +338,11 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
   .workbar .view-switch button {padding-inline:6px;font-size:12px;}
 }
 #preview svg {display:block;max-width:100%;height:auto;}
+.diagram-wrap.structured { container-type:inline-size; }
+#preview .structured svg { width:100%; max-width:var(--drawing-width); margin-inline:auto; }
+@container (max-width:640px) {
+  #preview .structured svg { min-width:var(--drawing-width); }
+}
 #preview [data-excerpt-end]::after {content:"…";}
 
 </style>
@@ -1042,7 +1047,15 @@ mark[data-number]::after {color:var(--accent);} mark[data-deleted] {text-decorat
         const wrap = document.createElement('div');
         wrap.className = 'diagram-wrap';
         paths.set(wrap, path);
-        wrap.append(copyDiagram(node, path));
+        const drawing = copyDiagram(node, path);
+        if (node.hasAttribute('data-diagram') && drawing.viewBox.baseVal.width > 0) {
+          wrap.classList.add('structured');
+          wrap.style.setProperty('--drawing-width', drawing.viewBox.baseVal.width + 'px');
+          wrap.tabIndex = 0;
+          wrap.setAttribute('role', 'region');
+          wrap.setAttribute('aria-label', node.getAttribute('aria-label') || window.reviewI18n.dict.figureDefault(diagramNumber));
+        }
+        wrap.append(drawing);
         destination.append(wrap);
         continue;
       }
